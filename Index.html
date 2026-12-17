@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  :root {
+    --bg: #0c0d11; --panel: #15171e; --panel2: #1c1f28; --line: #272b36;
+    --text: #f3f4f8; --muted: #9298a8; --accent: #25e2cc; --accent2: #25e2cc; --on-accent: #06201d;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  button, input, select { font: inherit; color: inherit; }
+  button {
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 14px; cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  input, select {
+    background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0;
+  }
+  input:focus, select:focus { outline: 2px solid var(--accent2); outline-offset: -1px; }
+  h2 { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0; }
+
+  /* Now playing */
+  .np {
+    display: flex; align-items: center; gap: 20px; padding: 16px 24px;
+    background: linear-gradient(90deg, #0b1f1d, var(--panel) 45%); border-bottom: 1px solid var(--line);
+  }
+  .brand { font-weight: 800; font-size: 26px; letter-spacing: -.02em; white-space: nowrap; }
+  .brand span { color: var(--accent); margin-left: 4px; }
+  .np img { width: 112px; height: 63px; object-fit: cover; border-radius: 6px; background: var(--panel2); }
+  .np-text { flex: 1; min-width: 0; }
+  .np .label { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent2); }
+  #npTitle { font-size: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #npSub { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #npBy { color: var(--muted); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #npBy.req { color: var(--accent); }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+  #npBar { height: 100%; width: 0; background: var(--accent); transition: width 1s linear; }
+  #npTime { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  /* Columns */
+  main { flex: 1; display: grid; grid-template-columns: 320px 1fr; min-height: 0; }
+  aside, section { overflow-y: auto; padding: 18px 20px; }
+  aside { border-right: 1px solid var(--line); background: var(--panel); }
+  .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
+  .searchbox { display: flex; gap: 6px; margin-bottom: 10px; }
+  .searchbox input { flex: 1; }
+
+  ul, ol { list-style: none; margin: 0; padding: 0; }
+  .item {
+    display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px;
+    border: 1px solid transparent;
+  }
+  .item img { width: 64px; height: 36px; object-fit: cover; border-radius: 4px; flex: none; background: var(--panel2); }
+  .item .meta { flex: 1; min-width: 0; }
+  .item .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .s { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item button { padding: 4px 10px; flex: none; }
+  .bases .item { cursor: pointer; }
+  .bases .item:hover { background: var(--panel2); }
+  .bases .item.active { border-color: var(--accent); background: #0f2523; }
+  .tag { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent2); margin-right: 4px; }
+  .x { background: none; border: none; color: var(--muted); font-size: 18px; padding: 0 6px; }
+  .x:hover { color: var(--accent); }
+  .flag { background: none; border: none; color: var(--muted); font-size: 15px; padding: 0 6px; }
+  .flag:hover { color: #ff6b6b; }
+  #npFlag { flex: none; font-size: 13px; padding: 6px 12px; }
+  #npFlag:disabled { opacity: .5; cursor: default; }
+  .results { margin-bottom: 14px; }
+  .results .item { background: var(--panel2); margin-bottom: 4px; }
+
+  .player { width: 100%; max-width: calc(48vh * 16 / 9); aspect-ratio: 16 / 9; background: #000; border-radius: 10px; overflow: hidden; }
+  .player iframe, #player { width: 100%; height: 100%; display: block; }
+  .controls { display: flex; align-items: center; gap: 12px; margin: 12px 0 18px; }
+  #mode { color: var(--muted); }
+  .qnum { width: 22px; text-align: right; color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+  #queue .item { border-bottom: 1px solid var(--line); border-radius: 0; }
+  .empty { color: var(--muted); padding: 10px 0; }
+  #msg { color: var(--accent2); min-height: 20px; font-size: 13px; }
+
+  .overlay {
+    position: fixed; inset: 0; background: rgba(8, 9, 12, .92); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 12px; z-index: 10;
+  }
+  .overlay .brand { font-size: 56px; }
+  .overlay button { font-size: 18px; padding: 14px 28px; }
+  .overlay p { color: var(--muted); margin: 0; }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 800px) {
+    main { grid-template-columns: 1fr; overflow-y: auto; }
+    aside, section { overflow: visible; }
+    aside { border-right: none; border-bottom: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+  <header class="np">
+    <div class="brand">CNX<span>DJ</span></div>
+    <img id="npThumb" alt="" hidden>
+    <div class="np-text">
+      <div class="label">Now playing</div>
+      <div id="npTitle">Nothing playing</div>
+      <div id="npSub"></div>
+      <div id="npBy"></div>
+      <div class="bar"><div id="npBar"></div></div>
+    </div>
+    <div id="npTime"></div>
+    <button id="npFlag" title="Mark this as the wrong version so it isn't picked again" hidden>⚑ Wrong version</button>
+  </header>
+
+  <main>
+    <aside>
+      <div class="head">
+        <h2>Base playlists</h2>
+        <button id="baseSearchBtn">Search</button>
+      </div>
+      <div id="basePanel" hidden>
+        <form id="baseForm" class="searchbox">
+          <input id="baseQ" placeholder="Find a playlist or stream…" autocomplete="off">
+          <select id="baseKind">
+            <option value="playlist">Playlists</option>
+            <option value="live">Live</option>
+          </select>
+        </form>
+        <ul id="baseResults" class="results"></ul>
+      </div>
+      <p class="hint">Plays when the queue is empty. Most recently played first — click one to play it.</p>
+      <ul id="bases" class="bases"></ul>
+    </aside>
+
+    <section>
+      <div class="player"><div id="player"></div></div>
+      <div class="controls">
+        <button id="skip" class="primary">Skip ⏭</button>
+        <span id="mode"></span>
+      </div>
+      <form id="songForm" class="searchbox">
+        <input id="songQ" placeholder="Search for a song to add…" autocomplete="off">
+        <button>Search</button>
+      </form>
+      <div id="msg"></div>
+      <ul id="songResults" class="results"></ul>
+      <div class="head"><h2>Up next <span id="count"></span></h2></div>
+      <ol id="queue"></ol>
+    </section>
+  </main>
+
+  <div id="start" class="overlay">
+    <div class="brand">CNX<span>DJ</span></div>
+    <button id="startBtn" class="primary" disabled>Loading…</button>
+    <p>Click once so the browser allows sound.</p>
+  </div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const api = new Proxy({}, {
+    get: (_, fn) => (...args) => new Promise((ok, fail) =>
+      google.script.run.withSuccessHandler(ok).withFailureHandler(fail)[fn](...args))
+  });
+
+  let player, playerReady = false, loaded = false, started = false;
+  let S = { queue: [], bases: [], activeId: null };
+  let mode = 'idle';       // idle | request | base (playlist) | single (base video) | live
+  const resume = {};       // base video id -> seconds, so a base video picks up where it was interrupted
+  let current = null;      // what is playing now
+  const tracks = {};       // playlistId -> [tracks]
+  const done = new Set();  // queue ids finished/removed locally (until the sheet catches up)
+  let seenSkip = null;     // last remote skip seen (skips for base playlist tracks)
+
+  /* ---------- helpers ---------- */
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function fmt(s) {
+    s = Math.max(0, Math.round(s || 0));
+    const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = String(s % 60).padStart(2, '0');
+    return h ? h + ':' + String(m).padStart(2, '0') + ':' + sec : m + ':' + sec;
+  }
+  function msg(t) { $('msg').textContent = t || ''; if (t) setTimeout(() => { if ($('msg').textContent === t) $('msg').textContent = ''; }, 5000); }
+  function upcoming() { return S.queue.filter(i => !done.has(i.id)); }
+  function activeBase() { return S.bases.find(b => b.id === S.activeId); }
+
+  function itemRow(thumb, title, sub, extra) {
+    const li = el('li', 'item');
+    if (extra && extra.before) li.append(extra.before);
+    const img = el('img'); img.src = thumb || ''; img.alt = '';
+    const meta = el('div', 'meta');
+    meta.append(el('div', 't', title), el('div', 's', sub));
+    li.append(img, meta);
+    if (extra && extra.after) li.append(extra.after);
+    return li;
+  }
+
+  /* ---------- YouTube player ---------- */
+  window.onYouTubeIframeAPIReady = () => {
+    player = new YT.Player('player', {
+      playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1 },
+      events: {
+        onReady: () => { playerReady = true; enableStart(); },
+        onStateChange: e => { if (e.data === YT.PlayerState.ENDED) next('played'); },
+        onError: () => {
+          if (mode === 'live' || mode === 'single') { mode = 'idle'; current = null; msg('Base video unavailable'); render(); }
+          else next('skipped');
+        }
+      }
+    });
+  };
+
+  function enableStart() {
+    if (!playerReady || !loaded) return;
+    $('startBtn').disabled = false;
+    $('startBtn').textContent = '▶ Start';
+  }
+
+  $('startBtn').onclick = () => {
+    started = true;
+    $('start').hidden = true;
+    playNext(); // runs inside the click so audio is allowed
+  };
+
+  /* ---------- playback ---------- */
+  function playNext() {
+    const q = upcoming();
+    if (q.length) {
+      const it = q[0];
+      mode = 'request';
+      current = Object.assign({}, it, { by: 'Requested by ' + it.requester, requested: true });
+      player.loadVideoById(it.videoId);
+      api.startItem(it.id).catch(() => {});
+      render();
+      return;
+    }
+    playBase();
+  }
+
+  async function playBase() {
+    const b = activeBase();
+    if (!b) { stopIdle(); return; }
+    if (b.kind === 'live' || b.kind === 'video') {
+      mode = b.kind === 'live' ? 'live' : 'single';
+      current = { videoId: b.id, baseId: b.id, title: b.title, channel: b.channel, thumb: b.thumb,
+                  by: b.kind === 'live' ? 'Live stream' : 'Base video' };
+      player.loadVideoById({ videoId: b.id, startSeconds: mode === 'single' ? (resume[b.id] || 0) : 0 });
+      render();
+      return;
+    }
+    let t = tracks[b.id];
+    if (!t) {
+      try { t = tracks[b.id] = await api.getPlaylistTracks(b.id); }
+      catch (e) { msg('Could not load playlist'); stopIdle(); return; }
+    }
+    if (!t.length) { msg('Playlist is empty'); stopIdle(); return; }
+    const i = (b.position || 0) % t.length;
+    mode = 'base';
+    current = Object.assign({}, t[i], { baseId: b.id, index: i, by: 'From ' + b.title });
+    player.loadVideoById(t[i].videoId);
+    render();
+  }
+
+  function stopIdle() {
+    mode = 'idle'; current = null;
+    if (player && player.stopVideo) player.stopVideo();
+    render();
+  }
+
+  function next(status) {
+    if (mode === 'request' && current) {
+      done.add(current.id);
+      api.finishItem(current.id, status).catch(() => {});
+    } else if (mode === 'single' && current) {
+      resume[current.baseId] = 0;
+    } else if (mode === 'base' && current) {
+      const b = S.bases.find(x => x.id === current.baseId);
+      if (b) { b.position = current.index + 1; api.saveBasePosition(b.id, b.position).catch(() => {}); }
+    }
+    playNext();
+  }
+
+  $('skip').onclick = () => {
+    if (!started) return;
+    // Requests: the sheet marks it skipped and other pages follow. Playlist tracks: send a skip to other pages.
+    if (mode === 'base' && current) api.skipBase(current.videoId).then(id => { seenSkip = id; }).catch(() => {});
+    next('skipped');
+  };
+
+  $('npFlag').onclick = () => {
+    if (mode !== 'request' || !current) return;
+    current.flagged = true;
+    render();
+    api.flagPlaying(current.id).then(() => msg('Flagged as the wrong version — it won\'t be picked again.')).catch(() => {});
+  };
+
+  /* ---------- data ---------- */
+  async function refresh() {
+    try { S = await api.getState(); } catch (e) { return; }
+    // keep local base positions ahead of the sheet
+    if (current && current.baseId) {
+      const b = S.bases.find(x => x.id === current.baseId);
+      if (b) b.position = Math.max(b.position, current.index);
+    }
+    // Another page skipped/removed the request playing here: move on.
+    if (started && mode === 'request' && current && !S.queue.some(i => i.id === current.id)) {
+      done.add(current.id);
+      playNext();
+    }
+    // Another page skipped the playlist track playing here.
+    else if (S.skip && S.skip.id !== seenSkip) {
+      seenSkip = S.skip.id;
+      if (started && mode === 'base' && current && current.videoId === S.skip.videoId) next('skipped');
+    }
+    // requests interrupt idle, live streams and base videos straight away; playlists wait for the current track
+    if (started && ['idle', 'live', 'single'].includes(mode) && upcoming().length) {
+      if (mode === 'single') resume[current.baseId] = player.getCurrentTime() || 0;
+      playNext();
+    }
+    else if (started && mode === 'idle' && activeBase()) playBase();
+    render();
+  }
+
+  /* ---------- rendering ---------- */
+  function render() {
+    $('npTitle').textContent = current ? current.title : 'Nothing playing';
+    $('npSub').textContent = current
+      ? current.channel
+      : (S.bases.length ? 'Waiting for requests' : 'Add a base playlist or request a song');
+    $('npBy').textContent = current ? current.by || '' : '';
+    $('npBy').classList.toggle('req', !!(current && current.requested));
+    $('npThumb').hidden = !(current && current.thumb);
+    if (current && current.thumb) $('npThumb').src = current.thumb;
+    $('npFlag').hidden = !(mode === 'request' && current);
+    $('npFlag').disabled = !!(current && current.flagged);
+    $('mode').textContent = { idle: 'Idle', request: 'Playing a request', base: 'Playing base playlist',
+      single: 'Playing base video', live: 'Playing live stream' }[mode];
+
+    const q = upcoming().filter(i => !(mode === 'request' && current && i.id === current.id));
+    const total = q.reduce((sum, it) => sum + (it.seconds || 0), 0);
+    $('count').textContent = q.length ? '(' + q.length + ' · ' + fmt(total) + ')' : '';
+    const ql = $('queue'); ql.replaceChildren();
+    if (!q.length) ql.append(el('li', 'empty', activeBase() ? 'Queue empty — base playlist will keep playing.' : 'Queue empty.'));
+    q.forEach((it, n) => {
+      const actions = el('span');
+      const flag = el('button', 'flag', '⚑'); flag.title = 'Wrong version: flag it and remove from the queue';
+      flag.onclick = () => queueAction(it, 'flagItem', 'Flagged and removed: ' + it.title);
+      const x = el('button', 'x', '×'); x.title = 'Remove from the queue';
+      x.onclick = () => queueAction(it, 'removeItem', 'Removed: ' + it.title);
+      actions.append(flag, x);
+      ql.append(itemRow(it.thumb, it.title, it.channel + ' · ' + fmt(it.seconds) + ' · ' + it.requester,
+        { before: el('span', 'qnum', n + 1), after: actions }));
+    });
+
+    const bl = $('bases'); bl.replaceChildren();
+    if (!S.bases.length) bl.append(el('li', 'empty', 'No base playlists yet — use Search.'));
+    S.bases.forEach(b => {
+      const sub = el('div', 's');
+      sub.append(el('span', 'tag', { live: 'Live', video: 'Video' }[b.kind] || 'Playlist'), document.createTextNode(b.channel));
+      const li = itemRow(b.thumb, b.title, '');
+      li.querySelector('.s').replaceWith(sub);
+      if (b.id === S.activeId) li.classList.add('active');
+      li.onclick = () => chooseBase(b.id);
+      bl.append(li);
+    });
+  }
+
+  async function queueAction(it, fn, note) {
+    done.add(it.id);
+    render();
+    try { S = await api[fn](it.id); msg(note); } catch (e) { done.delete(it.id); msg('Could not update the queue'); }
+    render();
+  }
+
+  function progress() {
+    if (!playerReady || !current || !player.getDuration) return;
+    const t = player.getCurrentTime() || 0, d = player.getDuration() || 0;
+    $('npBar').style.width = (mode === 'live' || !d) ? '100%' : Math.min(100, t / d * 100) + '%';
+    $('npTime').textContent = mode === 'live' ? 'LIVE' : (d ? fmt(t) + ' / ' + fmt(d) : '');
+  }
+
+  /* ---------- base playlists ---------- */
+  $('baseSearchBtn').onclick = () => {
+    $('basePanel').hidden = !$('basePanel').hidden;
+    if (!$('basePanel').hidden) $('baseQ').focus();
+  };
+
+  $('baseForm').onsubmit = async e => {
+    e.preventDefault();
+    const q = $('baseQ').value.trim();
+    if (!q) return;
+    const list = $('baseResults');
+    list.replaceChildren(el('li', 'empty', 'Searching…'));
+    let res;
+    try { res = await api.searchBases(q, $('baseKind').value); }
+    catch (err) { list.replaceChildren(el('li', 'empty', 'Search failed')); return; }
+    list.replaceChildren();
+    if (!res.length) list.append(el('li', 'empty', 'No results'));
+    res.forEach(r => {
+      const add = el('button', '', 'Add');
+      add.onclick = async () => {
+        add.disabled = true;
+        S = await api.addBase(r);
+        list.replaceChildren(); $('basePanel').hidden = true; $('baseQ').value = '';
+        if (started && mode !== 'request') playBase();
+        render();
+      };
+      list.append(itemRow(r.thumb, r.title, r.channel, { after: add }));
+    });
+  };
+
+  async function chooseBase(id) {
+    S = await api.setActiveBase(id);
+    if (started && mode !== 'request') playBase();
+    render();
+  }
+
+  /* ---------- song search ---------- */
+  $('songForm').onsubmit = async e => {
+    e.preventDefault();
+    const q = $('songQ').value.trim();
+    if (!q) return;
+    const list = $('songResults');
+    list.replaceChildren(el('li', 'empty', 'Searching…'));
+    let res;
+    try { res = await api.searchSongs(q); }
+    catch (err) { list.replaceChildren(el('li', 'empty', 'Search failed')); return; }
+    list.replaceChildren();
+    if (!res.length) list.append(el('li', 'empty', 'No music videos (1:40–15:00) found'));
+    res.forEach(r => {
+      const add = el('button', '', 'Add');
+      add.onclick = async () => {
+        add.disabled = true;
+        const out = await api.addSong(r.videoId, q);
+        msg(out.ok ? 'Added: ' + r.title : 'Not added — ' + out.reason);
+        list.replaceChildren(); $('songQ').value = '';
+        refresh();
+      };
+      list.append(itemRow(r.thumb, r.title, r.channel + ' · ' + fmt(r.seconds), { after: add }));
+    });
+  };
+
+  /* ---------- boot ---------- */
+  (async function init() {
+    try { S = await api.getState(); } catch (e) {}
+    seenSkip = S.skip ? S.skip.id : null;
+    const b = activeBase();
+    if (b && b.kind === 'playlist') {
+      try { tracks[b.id] = await api.getPlaylistTracks(b.id); } catch (e) {}
+    }
+    loaded = true;
+    render();
+    enableStart();
+    setInterval(refresh, 5000);
+    setInterval(progress, 1000);
+  })();
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>

@@ -1,0 +1,933 @@
+/**
+ * CNX DJ — song request queue + player backend (Google Apps Script).
+ * Bound to the "CNX DJ" Google Sheet. Run setup() after pasting in new code, then deploy as a web app.
+ */
+
+const MAX_SECONDS = 15 * 60;          // 15-minute cap per video
+const MIN_SECONDS = 100;              // 1:40 minimum per video
+const MAX_PLAYLIST_ADD = 15;          // max videos queued from one playlist link
+const REGION = 'GB';                  // only return videos playable in the UK
+const MUSIC = '10';                   // YouTube "Music" category
+const DAY = 864e5;
+const STALE_MS = 25 * DAY;            // re-check cached YouTube data before YouTube's 30-day limit
+const EXPIRE_MS = 30 * DAY;
+const SOURCE_EVERY_MS = 7 * DAY;      // re-pull each library source weekly
+const SOURCE_MAX_VIDEOS = 500;        // newest N videos per channel/playlist source
+const CACHE_VERSION = '2';            // bump to clear the Cache/Library on the next setup()
+
+const Q_NAME = 'Your name';
+const Q_TITLE = 'Song title or YouTube link';
+const Q_ARTIST = 'Artist (optional)';
+const OLD_Q_SONG = 'Song (artist and title)';
+
+// Default base videos, shown in this order until they've been played.
+const SEED_BASES = ['3MOrgUjiigE', 'm2BnK_hf2qg', 'Nt27aBceerl', 'VbTYnJshTas', 'rFZHOHl-L8A', '4xDzrJKXOOY'];
+
+const QUEUE = 'Queue', BASES = 'Playlists', REQUESTS = 'Requests';
+const CACHE = 'Cache', LIBRARY = 'Library', SOURCES = 'Sources';
+const HEADERS = {
+  Queue: ['id', 'videoId', 'title', 'channel', 'seconds', 'thumb', 'requester', 'added', 'status', 'link'],
+  Playlists: ['id', 'kind', 'title', 'channel', 'thumb', 'lastPlayed', 'position'],
+  // One row per video. "queries" holds every search phrase that led to it; "plays" counts full plays.
+  Cache: ['videoId', 'queries', 'title', 'channel', 'categoryId', 'seconds', 'thumb', 'views', 'plays', 'hits', 'lastUsed', 'checked', 'link', 'flagged'],
+  Library: ['videoId', 'title', 'channel', 'channelId', 'seconds', 'thumb', 'views', 'source', 'checked', 'link', 'flagged'],
+  Sources: ['url', 'type', 'id', 'name', 'lastPulled', 'videos', 'status']
+};
+const col_ = (sheet, name) => HEADERS[sheet].indexOf(name) + 1;
+const SEP = ' | ';
+
+// Words ignored when matching requests against the cache/library.
+const NOISE = new Set(['official', 'video', 'music', 'audio', 'lyric', 'lyrics', 'hd', 'hq', '4k', 'remastered',
+  'remaster', 'visualizer', 'visualiser', 'mv', 'ft', 'feat', 'featuring', 'the', 'a', 'and', 'of', 'vevo', 'topic', 'version', 'clip']);
+
+// Versions that are never picked unless the request itself contains the word.
+const BLOCK = new Set(['sped', 'slowed', 'reverb', 'karaoke', 'cover', 'covers', 'covered', 'acoustic',
+  'instrumental', 'instrumentals', 'remix', 'remixes', 'remixed', 'nightcore', '8d']);
+
+const props = PropertiesService.getScriptProperties();
+
+/* ------------------------------------------------------------------ */
+/* Setup: tabs, request form, default base videos and triggers.        */
+/* Safe to run again after updating the code.                          */
+/* ------------------------------------------------------------------ */
+function setup() {
+  ownerOnly_();
+  const ss = SpreadsheetApp.getActive();
+  props.setProperty('SHEET_ID', ss.getId());
+
+  // One-time clear when the cache format or matching rules change.
+  if (props.getProperty('CACHE_VERSION') !== CACHE_VERSION) {
+    [CACHE, LIBRARY].forEach(n => { const sh = ss.getSheetByName(n); if (sh) sh.clear(); });
+    const src = ss.getSheetByName(SOURCES);
+    if (src && src.getLastRow() > 1) src.getRange(2, col_(SOURCES, 'lastPulled'), src.getLastRow() - 1, 1).clearContent();
+    props.setProperty('CACHE_VERSION', CACHE_VERSION);
+  }
+
+  [QUEUE, BASES, CACHE, LIBRARY, SOURCES].forEach(n => ensureSheet_(n, HEADERS[n]));
+  [QUEUE, CACHE, LIBRARY].forEach(fillLinks_);
+  [CACHE, LIBRARY].forEach(flagHighlight_);
+  sheet_(SOURCES).getRange('A1').setNote('Paste YouTube channel links (…/@handle or …/channel/…) or playlist links in this column. ' +
+    'Their music videos are pulled into the Library tab overnight, or now via CNX DJ → Update library now.');
+
+  const form = setupForm_(ss);
+  seedBases_();
+
+  ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('onRequest').forSpreadsheet(ss).onFormSubmit().create();
+  ScriptApp.newTrigger('dailyClear').timeBased().atHour(2).everyDays(1).create();
+  ScriptApp.newTrigger('weekendWork').timeBased().everyHours(1).create();
+
+  Logger.log('Request form link (share this): ' + form.getPublishedUrl());
+}
+
+function setupForm_(ss) {
+  const id = props.getProperty('FORM_ID');
+  const form = id ? FormApp.openById(id) : FormApp.create('CNX DJ – Request a song');
+  form.setDescription('Request a song for CNX DJ. Type a song title, or paste a YouTube video or playlist link ' +
+    '(up to 15 songs from a playlist). Songs must be 1:40–15:00 long; live streams and Shorts are skipped.');
+  form.setConfirmationMessage('Thanks! Your request will be added to the CNX DJ queue if a match is found.');
+
+  const items = form.getItems();
+  const find = t => items.find(i => i.getTitle() === t);
+  if (!find(Q_NAME)) form.addTextItem().setTitle(Q_NAME).setRequired(true);
+  const song = find(Q_TITLE) || find(OLD_Q_SONG);
+  if (song) song.asTextItem().setTitle(Q_TITLE).setRequired(true);
+  else form.addTextItem().setTitle(Q_TITLE).setRequired(true);
+  if (!find(Q_ARTIST)) form.addTextItem().setTitle(Q_ARTIST).setRequired(false);
+
+  if (!id) {
+    form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+    props.setProperty('FORM_ID', form.getId());
+    SpreadsheetApp.flush();
+    const sh = ss.getSheets().find(s => s.getFormUrl() && s.getName() !== REQUESTS);
+    if (sh) {
+      sh.setName(REQUESTS);
+      sh.getRange(1, form.getItems().length + 2, 1, 2).setValues([['Result', 'Matched video']]).setFontWeight('bold');
+      sh.setFrozenRows(1);
+    }
+  }
+  return form;
+}
+
+function seedBases_() {
+  if (sheet_(BASES).getLastRow() > 1) return;
+  const res = YouTube.Videos.list('snippet', { id: SEED_BASES.join(',') });
+  const byId = {};
+  (res.items || []).forEach(v => { byId[v.id] = v; });
+  const rows = [];
+  SEED_BASES.forEach(id => {
+    const v = byId[id];
+    if (!v) { Logger.log('Default base video not found, skipped: ' + id); return; }
+    rows.push([id, v.snippet.liveBroadcastContent === 'none' ? 'video' : 'live',
+      v.snippet.title, v.snippet.channelTitle, thumb_(v.snippet), 0, 0].map(textAll_));
+  });
+  if (rows.length) sheet_(BASES).getRange(2, 1, rows.length, rows[0].length).setValues(rows);
+}
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('CNX DJ').addItem('Update library now', 'updateLibrary').addToUi();
+}
+
+/* ------------------------------------------------------------------ */
+/* Form submission                                                     */
+/* ------------------------------------------------------------------ */
+function onRequest(e) {
+  const sh = e.range.getSheet();
+  const row = e.range.getRow();
+  const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  const c1 = headers.indexOf('Result') + 1, c2 = headers.indexOf('Matched video') + 1;
+
+  // Google sometimes fires this trigger twice for one submission, or again for an old row, with empty values.
+  // So read the answers from the sheet row itself (falling back to the event), and skip rows already handled.
+  const cells = sh.getRange(row, 1, 1, headers.length).getValues()[0];
+  const ev = e.namedValues || {};
+  const nv = {};
+  headers.forEach((h, i) => { if (h) nv[h] = [String(cells[i] || '') || String((ev[h] || [''])[0] || '')]; });
+
+  const val = k => (k ? String((nv[k] || [''])[0] || '').trim() : '');
+  const keys = Object.keys(nv);
+  // Column headers can keep an old question's wording (e.g. "Song (artist and title)"), so match the exact
+  // question names first, then looser patterns, and use the first column that actually has a value.
+  const pick = (exact, re, not) => {
+    const ks = keys.filter(k => exact.includes(k))
+      .concat(keys.filter(k => !exact.includes(k) && re.test(k) && !(not && not.test(k))));
+    for (const k of ks) { const v = val(k); if (v) return v; }
+    return '';
+  };
+  const text = pick([Q_TITLE, OLD_Q_SONG], /title|link|song/i, /^artist|^result|^matched/i).slice(0, 300);
+  const artist = pick([Q_ARTIST], /^artist/i).slice(0, 100);
+  const name = pick([Q_NAME], /name/i).slice(0, 60) || 'Anonymous';
+  if (!text) return; // an empty duplicate trigger, not a real request
+
+  // Claim the row so a duplicate trigger for the same submission does nothing.
+  const claimed = withLock_(() => {
+    if (c1 && String(sh.getRange(row, c1).getValue()).trim()) return false;
+    if (c1) sh.getRange(row, c1).setValue('Processing…');
+    return true;
+  });
+  if (!claimed) return;
+
+  let out;
+  try { out = handleRequest_(text, artist, name); }
+  catch (err) { out = { result: 'Error: ' + err.message, title: '' }; }
+
+  if (c1) sh.getRange(row, c1).setValue(out.result);
+  if (c2) sh.getRange(row, c2).setValue(textAll_(out.title));
+}
+
+function handleRequest_(text, artist, name) {
+  if (!text) return { result: 'Rejected: empty request', title: '' };
+  const link = parseLink_(text);
+  if (!link) return queueSearch_(text, artist, name);
+  if (link.invalid) return { result: 'Rejected: not a YouTube video or playlist link', title: '' };
+  if (link.short) return { result: 'Rejected: Shorts aren\'t allowed', title: '' };
+
+  // Playlist links (including watch?v=…&list=…). "RD…" auto-mixes can't be read by the API.
+  if (link.playlistId && !/^RD/.test(link.playlistId)) {
+    try { return queuePlaylist_(link.playlistId, name); }
+    catch (err) { if (!link.videoId) return { result: 'Rejected: playlist not found or private', title: '' }; }
+  }
+  if (!link.videoId) return { result: 'Rejected: this kind of playlist can\'t be read', title: '' };
+  return queueLink_(link.videoId, name);
+}
+
+/* Pulls a YouTube video/playlist ID out of the text, without any search. */
+function parseLink_(s) {
+  const yt = s.match(/(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube\.com|youtu\.be|youtube-nocookie\.com)\/\S*/i);
+  if (!yt) return /https?:\/\/|www\./i.test(s) ? { invalid: true } : null;
+  const url = yt[0];
+  if (/\/shorts\//i.test(url)) return { short: true };
+  const q = k => (url.match(new RegExp('[?&]' + k + '=([\\w-]+)')) || [])[1];
+  let videoId = q('v');
+  const playlistId = q('list');
+  if (!videoId) {
+    const p = url.match(/youtu\.be\/([\w-]{11})|\/(?:live|embed)\/([\w-]{11})/i);
+    if (p) videoId = p[1] || p[2];
+  }
+  return { videoId, playlistId, invalid: !videoId && !playlistId };
+}
+
+/* Direct video link: any category and any version, but 1:40–15:00, not live, not a Short. */
+function queueLink_(videoId, name) {
+  if (flaggedIds_().has(videoId)) return { result: 'Rejected: flagged as the wrong version', title: '' };
+  let v = cacheLookup_(r => r.videoId === videoId && +r.checked > Date.now() - STALE_MS);
+  let from = 'cache';
+  if (!v) {
+    v = checkVideos_([videoId], false)[0];
+    from = 'link';
+    if (!v) return { result: 'Rejected: unavailable, live, a Short, or not 1:40–15:00 long', title: '' };
+    cachePut_('', v);
+  }
+  const r = enqueue_([v], name);
+  return { result: r.added ? 'Queued (' + from + ')' : 'Rejected: already in the queue', title: v.title };
+}
+
+/* Playlist link: first 15 playable videos; too short/long, live and Shorts removed. */
+function queuePlaylist_(playlistId, name) {
+  const inQueue = new Set(activeQueue_().map(r => r.videoId));
+  const flagged = flaggedIds_();
+  const picked = [];
+  let token, pages = 0, skipped = 0;
+  do {
+    const res = YouTube.PlaylistItems.list('contentDetails', { playlistId, maxResults: 50, pageToken: token });
+    const ids = (res.items || []).map(i => i.contentDetails.videoId).filter(Boolean);
+    const ok = {};
+    checkVideos_(ids, false).forEach(v => { ok[v.videoId] = v; });
+    for (const id of ids) {
+      if (picked.length >= MAX_PLAYLIST_ADD) break;
+      if (!ok[id] || inQueue.has(id) || flagged.has(id) || picked.some(p => p.videoId === id)) { skipped++; continue; }
+      picked.push(ok[id]);
+    }
+    token = res.nextPageToken;
+    pages++;
+  } while (token && picked.length < MAX_PLAYLIST_ADD && pages < 4);
+
+  if (!picked.length) return { result: 'Rejected: no playable 1:40–15:00 videos in playlist', title: '' };
+  const r = enqueue_(picked, name);
+  return {
+    result: 'Queued ' + r.added + ' from playlist' + (skipped ? ' (' + skipped + ' skipped)' : ''),
+    title: picked.slice(0, 3).map(v => v.title).join(' / ') + (picked.length > 3 ? ' …' : '')
+  };
+}
+
+/* Text request: cache → library → YouTube search (Music category only). */
+function queueSearch_(title, artist, name) {
+  const query = (artist ? artist + ' ' : '') + title;
+  const key = norm_(query);
+  let v = key ? cacheLookup_(r => !r.flagged && queriesOf_(r).includes(key)) : null, from = 'cache';
+  if (!v) { v = localMatch_(title, artist); from = 'library'; }
+  if (!v) { v = findSongs_(query, 1, title, artist, flaggedIds_())[0]; from = 'YouTube search'; }
+  if (!v) return { result: 'Rejected: no music video (1:40–15:00) found', title: '' };
+  if (from !== 'cache' && key) cachePut_(key, v);
+  const r = enqueue_([v], name);
+  return { result: r.added ? 'Queued (' + from + ')' : 'Rejected: already in the queue', title: v.title };
+}
+
+/* Most-viewed matching video in the Library and cached music videos, without using the API. */
+function localMatch_(title, artist) {
+  const tq = queryTokens_(title), ta = queryTokens_(artist);
+  if (!tq.length || (!ta.length && tq.length < 2)) return null; // too vague without an artist
+  const wanted = new Set(tokens_(title + ' ' + artist));
+  const flagged = flaggedIds_();
+  const pool = rows_(LIBRARY).concat(rows_(CACHE).filter(r => String(r.categoryId) === MUSIC))
+    .filter(r => !r.flagged && !flagged.has(r.videoId));
+  let best = null;
+  pool.forEach(r => {
+    if (+r.seconds < MIN_SECONDS || blocked_(r, wanted) || matchExtra_(r, tq, ta, false) == null) return;
+    if (!best || (+r.views || 0) > (+best.views || 0)) best = r;
+  });
+  return best ? rowVideo_(best) : null;
+}
+
+function queryTokens_(s) {
+  const t = tokens_(s), x = t.filter(w => !NOISE.has(w));
+  return x.length ? x : t;
+}
+
+/* Does the video match the request? Returns the number of extra title words, or null if not a match. */
+function matchExtra_(v, tq, ta, loose) {
+  const vt = new Set(tokens_(v.title));
+  const ct = new Set(tokens_(v.channel).map(t => t.replace(/vevo$/, '')));
+  const inAny = t => vt.has(t) || ct.has(t);
+  if (ta.length) {
+    if (!tq.every(t => vt.has(t)) || !ta.every(inAny)) return null;
+  } else if (!tq.every(inAny)) return null;
+  const want = new Set(tq.concat(ta));
+  const extra = [...vt].filter(t => !want.has(t) && !NOISE.has(t)).length;
+  if (!loose && !ta.length && extra > 3) return null;
+  return extra;
+}
+
+/* True for sped up / slowed / karaoke / cover / acoustic / instrumental / remix versions not asked for. */
+function blocked_(v, wanted) {
+  const words = tokens_(v.title + ' ' + v.channel);
+  return words.some(w => BLOCK.has(w) && !wanted.has(w));
+}
+
+/* Runs daily between 2am and 3am (script time zone). */
+function dailyClear() {
+  ownerOnly_();
+  archiveDay_(); // if archiving fails, nothing is cleared, so no data is lost
+  const ss = book_();
+  [QUEUE, REQUESTS].forEach(n => {
+    const sh = ss.getSheetByName(n);
+    if (!sh) return;
+    sh.setFrozenRows(1);
+    if (sh.getLastRow() > 1) sh.deleteRows(2, sh.getLastRow() - 1);
+  });
+  const id = props.getProperty('FORM_ID');
+  if (id) FormApp.openById(id).deleteAllResponses();
+
+  [refreshCache_, refreshBases_, () => updateLibrary(3.5 * 60 * 1000)].forEach(fn => {
+    try { fn(); } catch (err) { console.error(err); }
+  });
+}
+
+/* Copies the day's requests and play history into a new tab named like "Tue 08 Dec". */
+function archiveDay_() {
+  const ss = book_();
+  const tz = Session.getScriptTimeZone();
+  const req = ss.getSheetByName(REQUESTS);
+  const reqRows = req && req.getLastRow() > 1
+    ? req.getRange(1, 1, req.getLastRow(), req.getLastColumn()).getValues() : [];
+  const plays = rows_(QUEUE);
+  if (!reqRows.length && !plays.length) return; // nothing happened that day
+
+  const day = new Date(Date.now() - 12 * 3600 * 1000); // runs ~2am, so this is the previous day
+  let name = Utilities.formatDate(day, tz, 'EEE dd MMM');
+  if (ss.getSheetByName(name)) name += ' ' + Utilities.formatDate(day, tz, 'yyyy');
+  const anchor = ss.getSheetByName(SOURCES) || ss.getSheetByName(BASES);
+  const sh = ss.insertSheet(name, anchor ? anchor.getIndex() : ss.getNumSheets());
+
+  let row = 1;
+  const title = t => { sh.getRange(row, 1).setValue(t).setFontWeight('bold').setFontSize(12); row++; };
+  const block = (rows, emptyText) => {
+    if (rows.length < 2) { sh.getRange(row, 1).setValue(emptyText); row += 2; return; }
+    sh.getRange(row, 1, rows.length, rows[0].length).setValues(rows.map(r => r.map(text_)));
+    sh.getRange(row, 1, 1, rows[0].length).setFontWeight('bold');
+    row += rows.length + 1;
+  };
+
+  title('Requests');
+  block(reqRows, 'No requests');
+
+  const labels = { played: 'Played', playing: 'Played', skipped: 'Skipped', queued: 'Not played',
+    removed: 'Removed', flagged: 'Removed (wrong version)' };
+  title('Play history');
+  block([['Added', 'Title', 'Channel', 'Length', 'Requested by', 'Status']].concat(plays.map(r => [
+    r.added, String(r.title), String(r.channel),
+    "'" + Math.floor(r.seconds / 60) + ':' + String(r.seconds % 60).padStart(2, '0'),
+    String(r.requester), labels[r.status] || String(r.status)
+  ])), 'Nothing played');
+
+  sh.autoResizeColumns(1, 6);
+}
+
+/* ------------------------------------------------------------------ */
+/* Cache + library maintenance                                         */
+/* ------------------------------------------------------------------ */
+
+/* Re-checks cached videos (all, or those older than 25 days); drops ones no longer allowed.
+   Play counts and search phrases are kept. */
+function refreshCache_(all) {
+  const now = Date.now();
+  const rows = rows_(CACHE);
+  const isStale = r => all === true || !(+r.checked > now - STALE_MS);
+  const stale = rows.filter(isStale);
+  if (!stale.length) return;
+  const fresh = {};
+  checkVideos_([...new Set(stale.map(r => r.videoId))], false).forEach(v => { fresh[v.videoId] = v; });
+  const keep = rows.filter(r => !isStale(r) || fresh[r.videoId]).map(r =>
+    isStale(r) ? Object.assign(r, fresh[r.videoId], { checked: now }) : r);
+  writeAll_(CACHE, keep);
+}
+
+/* Keeps base playlist/video titles up to date. */
+function refreshBases_() {
+  const rows = rows_(BASES);
+  if (!rows.length) return;
+  const info = {};
+  const fill = items => (items || []).forEach(i => {
+    info[i.id] = { title: i.snippet.title, channel: i.snippet.channelTitle, thumb: thumb_(i.snippet) };
+  });
+  const vids = rows.filter(r => r.kind !== 'playlist').map(r => r.id);
+  const lists = rows.filter(r => r.kind === 'playlist').map(r => r.id);
+  for (let i = 0; i < vids.length; i += 50) fill(YouTube.Videos.list('snippet', { id: vids.slice(i, i + 50).join(',') }).items);
+  for (let i = 0; i < lists.length; i += 50) fill(YouTube.Playlists.list('snippet', { id: lists.slice(i, i + 50).join(',') }).items);
+  rows.forEach(r => { if (info[r.id]) Object.assign(r, info[r.id]); });
+  writeAll_(BASES, rows);
+}
+
+/* Pulls music videos from the Sources tab into the Library. Also on the CNX DJ menu. */
+function updateLibrary(budgetMs, forceSince) {
+  ownerOnly_();
+  const deadline = Date.now() + (typeof budgetMs === 'number' ? budgetMs : 4.5 * 60 * 1000);
+  let complete = true;
+  const now = Date.now();
+  const sh = sheet_(SOURCES);
+  const sources = rows_(SOURCES).filter(s => String(s.url).trim());
+  let lib = rows_(LIBRARY);
+
+  for (const s of sources) {
+    if (Date.now() > deadline) { complete = false; break; }
+    try {
+      if (!s.id || !s.type) resolveSource_(s);
+      if (+s.lastPulled > (forceSince ? forceSince : now - SOURCE_EVERY_MS)) continue;
+      const vids = pullPlaylist_(s.id, SOURCE_MAX_VIDEOS);
+      lib = lib.filter(r => r.source !== s.id)
+        .concat(vids.map(v => Object.assign(v, { source: s.id, checked: now })));
+      Object.assign(s, { lastPulled: now, videos: vids.length, status: 'OK' });
+    } catch (err) {
+      s.status = 'Error: ' + err.message;
+    }
+    sh.getRange(s._row, 2, 1, 6).setValues([[s.type || '', s.id || '', s.name || '', s.lastPulled || '',
+      s.videos || '', s.status || ''].map(textAll_)]);
+  }
+
+  const ids = new Set(sources.map(s => s.id).filter(Boolean));
+  const flagged = flaggedIds_();
+  writeAll_(LIBRARY, lib.filter(r => ids.has(r.source) && +r.checked > now - EXPIRE_MS)
+    .map(r => Object.assign(r, { flagged: r.flagged || (flagged.has(r.videoId) ? 'Wrong version' : '') })));
+  return complete;
+}
+
+function resolveSource_(s) {
+  const url = String(s.url).trim();
+  const list = (url.match(/[?&]list=([\w-]+)/) || [])[1];
+  if (list) {
+    const p = (YouTube.Playlists.list('snippet', { id: list }).items || [])[0];
+    if (!p) throw new Error('playlist not found or private');
+    Object.assign(s, { type: 'playlist', id: list, name: p.snippet.title });
+    return;
+  }
+  let m, q;
+  if ((m = url.match(/\/channel\/(UC[\w-]{22})/))) q = { id: m[1] };
+  else if ((m = url.match(/\/(@[^\/?#\s]+)/))) q = { forHandle: decodeURIComponent(m[1]) };
+  else if ((m = url.match(/^(@[^\/?#\s]+)$/))) q = { forHandle: m[1] };
+  else if ((m = url.match(/\/user\/([^\/?#\s]+)/))) q = { forUsername: m[1] };
+  else throw new Error('use a playlist link, or a channel link with /@handle or /channel/');
+  const c = (YouTube.Channels.list('snippet,contentDetails', q).items || [])[0];
+  if (!c) throw new Error('channel not found');
+  // A channel's uploads playlist lists every video it has posted.
+  Object.assign(s, { type: 'channel', id: c.contentDetails.relatedPlaylists.uploads, name: c.snippet.title });
+}
+
+/* Music-category, playable 1:40–15:00 videos from a playlist (1 unit per 50 videos, twice). */
+function pullPlaylist_(playlistId, max) {
+  const out = [];
+  let token, scanned = 0;
+  do {
+    const res = YouTube.PlaylistItems.list('contentDetails', { playlistId, maxResults: 50, pageToken: token });
+    const ids = (res.items || []).map(i => i.contentDetails.videoId).filter(Boolean);
+    scanned += ids.length;
+    checkVideos_(ids, true).forEach(v => out.push({
+      videoId: v.videoId, title: v.title, channel: v.channel, channelId: v.channelId,
+      seconds: v.seconds, thumb: v.thumb, views: v.views
+    }));
+    token = res.nextPageToken;
+  } while (token && scanned < max);
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Weekend maintenance (hourly trigger; does nothing Mon–Fri)          */
+/* 1. re-check every cached video  2. refresh base titles              */
+/* 3. re-pull every library source                                     */
+/* ------------------------------------------------------------------ */
+function weekendWork() {
+  ownerOnly_();
+  const tz = Session.getScriptTimeZone();
+  const dow = +Utilities.formatDate(new Date(), tz, 'u'); // 6 = Sat, 7 = Sun
+  if (dow < 6) return;
+
+  const deadline = Date.now() + 5 * 60 * 1000;
+  const weekend = Utilities.formatDate(new Date(Date.now() - (dow - 6) * DAY), tz, 'yyyy-MM-dd');
+  let st = JSON.parse(props.getProperty('WEEKEND') || '{}');
+  if (st.weekend !== weekend) st = { weekend, start: Date.now() };
+  const save = () => props.setProperty('WEEKEND', JSON.stringify(st));
+
+  try {
+    if (!st.cache) { refreshCache_(true); st.cache = true; save(); }
+    if (!st.bases && Date.now() < deadline) { refreshBases_(); st.bases = true; save(); }
+    if (!st.library && Date.now() < deadline) {
+      st.library = updateLibrary(Math.max(0, deadline - Date.now()), st.start);
+    }
+  } finally {
+    save();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Web app                                                             */
+/* ------------------------------------------------------------------ */
+function doGet() {
+  return HtmlService.createHtmlOutputFromFile('Index')
+    .setTitle('CNX DJ')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL); // allows embedding in Google Sites
+}
+
+/* Called by the player page */
+function getState() {
+  const queue = activeQueue_()
+    .sort((a, b) => (b.status === 'playing') - (a.status === 'playing'))
+    .map(r => ({
+      id: r.id, videoId: r.videoId, title: String(r.title), channel: String(r.channel),
+      seconds: +r.seconds || 0, thumb: String(r.thumb), requester: String(r.requester)
+    }));
+  // Most recently played first; never-played ones keep their sheet order.
+  const bases = rows_(BASES)
+    .sort((a, b) => (+b.lastPlayed || 0) - (+a.lastPlayed || 0))
+    .map(r => ({
+      id: r.id, kind: String(r.kind), title: String(r.title), channel: String(r.channel),
+      thumb: String(r.thumb), position: +r.position || 0
+    }));
+  return { queue, bases, activeId: bases.length ? bases[0].id : null, skip: JSON.parse(props.getProperty('SKIP') || 'null') };
+}
+
+function startItem(id) {
+  withLock_(() => {
+    const r = rows_(QUEUE).find(x => x.id === id);
+    if (r && r.status === 'queued') sheet_(QUEUE).getRange(r._row, col_(QUEUE, 'status')).setValue('playing');
+  });
+}
+
+/* Removes a song from the queue. Every open player page drops it on its next refresh. */
+function removeItem(id) {
+  setQueueStatus_(id, 'removed');
+  return getState();
+}
+
+/* Flags a queued song as the wrong version and removes it from the queue. */
+function flagItem(id) {
+  const r = setQueueStatus_(id, 'flagged');
+  if (r) flagVideo_(r);
+  return getState();
+}
+
+/* Flags the song playing now (a request) as the wrong version, without skipping it. */
+function flagPlaying(id) {
+  const r = rows_(QUEUE).find(x => x.id === id);
+  if (r) flagVideo_(r);
+  return true;
+}
+
+/* Tells every open player page to skip a base playlist track. */
+function skipBase(videoId) {
+  const token = { id: Utilities.getUuid(), videoId: String(videoId) };
+  props.setProperty('SKIP', JSON.stringify(token));
+  return token.id;
+}
+
+function setQueueStatus_(id, status) {
+  return withLock_(() => {
+    const r = rows_(QUEUE).find(x => x.id === id);
+    if (!r || (r.status !== 'queued' && r.status !== 'playing')) return null;
+    sheet_(QUEUE).getRange(r._row, col_(QUEUE, 'status')).setValue(status);
+    return r;
+  });
+}
+
+/* Marks a queue item finished; a full play (not a skip) adds 1 to the song's play count. */
+function finishItem(id, status) {
+  const item = withLock_(() => {
+    const r = rows_(QUEUE).find(x => x.id === id);
+    if (!r || (r.status !== 'playing' && r.status !== 'queued')) return null; // already counted
+    sheet_(QUEUE).getRange(r._row, col_(QUEUE, 'status')).setValue(status === 'skipped' ? 'skipped' : 'played');
+    return r;
+  });
+  if (item && status !== 'skipped') countPlay_(item);
+}
+
+function searchSongs(q) {
+  q = String(q).slice(0, 200);
+  return findSongs_(q, 6, q, '', flaggedIds_());
+}
+
+/* Adds a song picked from the player's search; the search phrase is cached against the video. */
+function addSong(videoId, query) {
+  if (flaggedIds_().has(String(videoId))) return { ok: false, reason: 'flagged as the wrong version' };
+  const v = checkVideos_([String(videoId)], true)[0];
+  if (!v) return { ok: false, reason: 'not an allowed music video' };
+  cachePut_(norm_(query), v);
+  const r = enqueue_([v], 'DJ');
+  return r.added ? { ok: true } : { ok: false, reason: 'already in the queue' };
+}
+
+function searchBases(q, kind) {
+  const opts = { q: String(q).slice(0, 200), maxResults: 8, regionCode: REGION };
+  if (kind === 'live') { opts.type = 'video'; opts.eventType = 'live'; }
+  else opts.type = 'playlist';
+  const res = YouTube.Search.list('snippet', opts);
+  return (res.items || []).map(i => ({
+    id: kind === 'live' ? i.id.videoId : i.id.playlistId,
+    kind: kind === 'live' ? 'live' : 'playlist',
+    title: decode_(i.snippet.title),
+    channel: decode_(i.snippet.channelTitle),
+    thumb: thumb_(i.snippet)
+  })).filter(b => b.id);
+}
+
+function addBase(b) {
+  return withLock_(() => {
+    const id = String(b.id);
+    const existing = rows_(BASES).find(r => r.id === id);
+    if (existing) {
+      sheet_(BASES).getRange(existing._row, col_(BASES, 'lastPlayed')).setValue(Date.now());
+    } else {
+      const thumb = /^https:\/\/i\d?\.ytimg\.com\//.test(b.thumb) ? b.thumb : '';
+      sheet_(BASES).appendRow([id, b.kind === 'live' ? 'live' : 'playlist',
+        String(b.title), String(b.channel), thumb, Date.now(), 0].map(textAll_));
+    }
+    return getState();
+  });
+}
+
+function setActiveBase(id) {
+  return withLock_(() => {
+    const r = rows_(BASES).find(x => x.id === id);
+    if (r) sheet_(BASES).getRange(r._row, col_(BASES, 'lastPlayed')).setValue(Date.now());
+    return getState();
+  });
+}
+
+function saveBasePosition(id, position) {
+  withLock_(() => {
+    const r = rows_(BASES).find(x => x.id === id);
+    if (r) sheet_(BASES).getRange(r._row, col_(BASES, 'position')).setValue(+position || 0);
+  });
+}
+
+function getPlaylistTracks(playlistId) {
+  const flagged = flaggedIds_();
+  const out = [];
+  let token;
+  do {
+    const res = YouTube.PlaylistItems.list('snippet', { playlistId, maxResults: 50, pageToken: token });
+    (res.items || []).forEach(i => {
+      const s = i.snippet;
+      if (!s.resourceId || !s.resourceId.videoId || /^(Private|Deleted) video$/.test(s.title)) return;
+      if (flagged.has(s.resourceId.videoId)) return; // flagged as the wrong version
+      out.push({ videoId: s.resourceId.videoId, title: s.title, channel: s.videoOwnerChannelTitle || '', thumb: thumb_(s) });
+    });
+    token = res.nextPageToken;
+  } while (token && out.length < 200);
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* YouTube search + filtering                                          */
+/* ------------------------------------------------------------------ */
+
+/* Video-only search (never playlists or channels), Music category. Costs 100 + 1 units.
+   Fetches 50 results, drops unwanted versions, and puts the most-viewed match first.
+   If nothing matches the title/artist, YouTube's own order is used. */
+function findSongs_(query, limit, title, artist, exclude) {
+  const res = YouTube.Search.list('id', {
+    q: query, type: 'video', videoCategoryId: MUSIC,
+    videoEmbeddable: 'true', regionCode: REGION, maxResults: 50
+  });
+  const ids = (res.items || []).map(i => i.id.videoId).filter(Boolean);
+  const tq = queryTokens_(title || query), ta = queryTokens_(artist || '');
+  const wanted = new Set(tokens_((title || query) + ' ' + (artist || '')));
+  const allowed = checkVideos_(ids, true).filter(v => !blocked_(v, wanted) && !(exclude && exclude.has(v.videoId)));
+  const matches = allowed.filter(v => matchExtra_(v, tq, ta, true) != null).sort((a, b) => b.views - a.views);
+  const others = allowed.filter(v => !matches.includes(v));
+  return matches.concat(others).slice(0, limit);
+}
+
+/* Keeps embeddable, non-live, non-Short videos of 1:40–15:00 (optionally Music only). 1 unit per 50 IDs. */
+function checkVideos_(ids, musicOnly) {
+  const byId = {};
+  for (let i = 0; i < ids.length; i += 50) {
+    const res = YouTube.Videos.list('snippet,contentDetails,status,statistics,player',
+      { id: ids.slice(i, i + 50).join(','), maxWidth: 480 });
+    (res.items || []).forEach(v => { byId[v.id] = v; });
+  }
+  return ids.map(id => byId[id])
+    .filter(v => v && v.snippet.liveBroadcastContent === 'none' && v.status.embeddable && !isShort_(v) &&
+      (!musicOnly || v.snippet.categoryId === MUSIC))
+    .map(v => ({
+      videoId: v.id, title: v.snippet.title, channel: v.snippet.channelTitle, channelId: v.snippet.channelId,
+      categoryId: v.snippet.categoryId, seconds: isoSeconds_(v.contentDetails.duration), thumb: thumb_(v.snippet),
+      views: +((v.statistics || {}).viewCount) || 0
+    }))
+    .filter(v => v.seconds >= MIN_SECONDS && v.seconds <= MAX_SECONDS);
+}
+
+/* Shorts: vertical video (player is taller than wide) or tagged #shorts. */
+function isShort_(v) {
+  const p = v.player || {};
+  if (+p.embedHeight > 0 && +p.embedWidth > 0 && +p.embedHeight > +p.embedWidth) return true;
+  const text = [v.snippet.title, v.snippet.description, (v.snippet.tags || []).join(' ')].join(' ');
+  return /#shorts?\b/i.test(text);
+}
+
+function activeQueue_() {
+  return rows_(QUEUE).filter(r => r.status === 'queued' || r.status === 'playing');
+}
+
+/* Adds videos to the end of the queue in order, skipping any already queued. */
+function enqueue_(videos, requester) {
+  return withLock_(() => {
+    const seen = new Set(activeQueue_().map(r => r.videoId));
+    const flagged = flaggedIds_(); // flagged videos never go in the queue, however they were requested
+    const rows = [];
+    videos.forEach(v => {
+      if (seen.has(v.videoId) || flagged.has(v.videoId)) return;
+      seen.add(v.videoId);
+      rows.push(toRow_(QUEUE, { id: Utilities.getUuid(), videoId: v.videoId, title: v.title, channel: v.channel,
+        seconds: v.seconds, thumb: v.thumb, requester, added: new Date(), status: 'queued' }));
+    });
+    if (rows.length) {
+      const sh = sheet_(QUEUE);
+      sh.getRange(sh.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+    }
+    return { added: rows.length };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Cache: one row per video                                            */
+/* ------------------------------------------------------------------ */
+function queriesOf_(r) { return String(r.queries || '').split(SEP).filter(Boolean); }
+
+function cacheLookup_(match) {
+  const r = rows_(CACHE).find(match);
+  if (!r) return null;
+  sheet_(CACHE).getRange(r._row, col_(CACHE, 'hits'), 1, 2).setValues([[(+r.hits || 0) + 1, Date.now()]]);
+  return rowVideo_(r);
+}
+
+/* Saves a video (once) and links the search phrase to it. */
+function cachePut_(key, v) {
+  withLock_(() => {
+    const sh = sheet_(CACHE), qc = col_(CACHE, 'queries');
+    const rows = rows_(CACHE);
+    // A phrase points at one video only.
+    if (key) rows.forEach(r => {
+      const q = queriesOf_(r);
+      if (r.videoId !== v.videoId && q.includes(key)) sh.getRange(r._row, qc).setValue(textAll_(q.filter(x => x !== key).join(SEP)));
+    });
+    const r = rows.find(x => x.videoId === v.videoId);
+    const queries = r ? queriesOf_(r) : [];
+    if (key && !queries.includes(key)) queries.push(key);
+    const o = Object.assign({}, r || {}, v, {
+      queries: queries.join(SEP), categoryId: v.categoryId || (r && r.categoryId) || '',
+      plays: r ? +r.plays || 0 : 0, hits: r ? (+r.hits || 0) + 1 : 1,
+      lastUsed: Date.now(), checked: v.checked || Date.now()
+    });
+    const row = toRow_(CACHE, o);
+    if (r) sh.getRange(r._row, 1, 1, row.length).setValues([row]);
+    else sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  });
+}
+
+/* +1 play for the video, adding it to the Cache if it isn't there yet. */
+function countPlay_(item) {
+  withLock_(() => {
+    const sh = sheet_(CACHE);
+    const r = rows_(CACHE).find(x => x.videoId === item.videoId);
+    if (r) {
+      sh.getRange(r._row, col_(CACHE, 'plays')).setValue((+r.plays || 0) + 1);
+      return;
+    }
+    const o = {
+      videoId: item.videoId, queries: '', title: String(item.title), channel: String(item.channel), categoryId: '',
+      seconds: +item.seconds || 0, thumb: String(item.thumb), views: '', plays: 1, hits: 0,
+      lastUsed: Date.now(), checked: Date.now()
+    };
+    const row = toRow_(CACHE, o);
+    sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Wrong-version flags: a "flagged" cell in the Cache (and Library).   */
+/* Flagged videos never play again: not from requests, links,         */
+/* playlists, the player's search or base playlists. To unflag,        */
+/* clear the cell.                                                     */
+/* ------------------------------------------------------------------ */
+function flaggedIds_() {
+  return new Set(rows_(CACHE).filter(r => r.flagged).map(r => r.videoId));
+}
+
+function flagVideo_(item) {
+  const label = 'Wrong version · ' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd MMM HH:mm');
+  withLock_(() => {
+    const sh = sheet_(CACHE);
+    const r = rows_(CACHE).find(x => x.videoId === item.videoId);
+    if (r) {
+      sh.getRange(r._row, col_(CACHE, 'flagged')).setValue(label);
+    } else {
+      const row = toRow_(CACHE, {
+        videoId: item.videoId, queries: '', title: String(item.title), channel: String(item.channel), categoryId: '',
+        seconds: +item.seconds || 0, thumb: String(item.thumb), views: '', plays: 0, hits: 0,
+        lastUsed: Date.now(), checked: Date.now(), flagged: label
+      });
+      sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+    }
+    const lib = sheet_(LIBRARY), lc = col_(LIBRARY, 'flagged');
+    rows_(LIBRARY).filter(x => x.videoId === item.videoId).forEach(x => lib.getRange(x._row, lc).setValue(label));
+  });
+}
+
+/* Highlights flagged rows in light red. */
+function flagHighlight_(name) {
+  const sh = sheet_(name), letter = String.fromCharCode(64 + col_(name, 'flagged'));
+  const formula = '=$' + letter + '2<>""';
+  const rules = sh.getConditionalFormatRules().filter(rule => {
+    const b = rule.getBooleanCondition();
+    return !(b && String(b.getCriteriaValues()[0]) === formula);
+  });
+  rules.push(SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(formula).setBackground('#f8d7da')
+    .setRanges([sh.getRange(2, 1, Math.max(1, sh.getMaxRows() - 1), HEADERS[name].length)]).build());
+  sh.setConditionalFormatRules(rules);
+}
+
+function rowVideo_(r) {
+  return {
+    videoId: String(r.videoId), title: String(r.title), channel: String(r.channel),
+    categoryId: String(r.categoryId || ''), seconds: +r.seconds || 0, thumb: String(r.thumb),
+    views: +r.views || 0, checked: +r.checked || Date.now()
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+/* Blocks player-page visitors from calling maintenance functions through google.script.run.
+   Visitors to an "execute as me" web app have no visible email; you (and your triggers) do. */
+function ownerOnly_() {
+  const me = Session.getEffectiveUser().getEmail();
+  if (!me || Session.getActiveUser().getEmail() !== me) throw new Error('Owner only');
+}
+
+function book_() {
+  const id = props.getProperty('SHEET_ID');
+  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+}
+
+function sheet_(name) { return book_().getSheetByName(name); }
+
+function ensureSheet_(name, headers) {
+  const ss = SpreadsheetApp.getActive();
+  const sh = ss.getSheetByName(name) || ss.insertSheet(name);
+  sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+}
+
+function rows_(name) {
+  const values = sheet_(name).getDataRange().getValues();
+  const headers = values.shift() || [];
+  return values.map((r, i) => {
+    const o = { _row: i + 2 };
+    headers.forEach((h, j) => { o[h] = r[j]; });
+    ['id', 'videoId', 'queries', 'source'].forEach(k => { if (k in o) o[k] = String(o[k]); });
+    return o;
+  });
+}
+
+/* Rewrites all data rows of a tab from objects. */
+function writeAll_(name, objs) {
+  withLock_(() => {
+    const sh = sheet_(name), h = HEADERS[name];
+    if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, h.length).clearContent();
+    if (objs.length) {
+      sh.getRange(2, 1, objs.length, h.length)
+        .setValues(objs.map(o => toRow_(name, o)));
+    }
+  });
+}
+
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+/* Builds a sheet row from an object in the tab's column order; "link" is a clickable YouTube URL. */
+function toRow_(name, o) {
+  return HEADERS[name].map(k => k === 'link'
+    ? (o.videoId ? ytUrl_(o.videoId) : '')
+    : textAll_(o[k] == null ? '' : o[k]));
+}
+
+function ytUrl_(videoId) { return 'https://www.youtube.com/watch?v=' + encodeURIComponent(String(videoId)); }
+
+/* Adds the link to any rows that don't have one yet (e.g. rows from before the column existed). */
+function fillLinks_(name) {
+  const sh = sheet_(name), c = col_(name, 'link'), rows = rows_(name);
+  if (!rows.length) return;
+  sh.getRange(2, c, rows.length, 1).setValues(rows.map(r => [r.videoId ? ytUrl_(r.videoId) : '']));
+}
+
+/* Leading apostrophe makes Sheets store a string as plain text (never a formula or number). */
+function textAll_(v) { return typeof v === 'string' && v !== '' ? "'" + v : v; }
+
+/* Stops text like "=..." from being read as a formula when copied. */
+function text_(v) { return typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : v; }
+
+function norm_(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/&/g, ' and ').replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+function tokens_(s) { return norm_(s).split(' ').filter(Boolean); }
+
+function thumb_(snippet) {
+  const t = snippet.thumbnails || {};
+  return (t.medium || t.default || {}).url || '';
+}
+
+function isoSeconds_(d) {
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(d || '');
+  if (!m) return 0;
+  return (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0);
+}
+
+function decode_(s) {
+  return String(s || '')
+    .replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+}

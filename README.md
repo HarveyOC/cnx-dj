@@ -1,1 +1,128 @@
-# cnx-dj
+# CNX DJ — setup
+
+Everything runs on your Google account: a Form for requests, a Sheet for the queue, and an Apps Script web app for the player.
+
+## 1. Create the project
+1. Create a new Google Sheet called **CNX DJ**.
+2. Go to **Extensions → Apps Script**. Name the project **CNX DJ**.
+3. Paste `Code.gs` over the default code.
+4. Click **+ → HTML**, name the file `Index`, and paste in `Index.html`.
+5. Open **Project Settings (⚙)** and tick **Show "appsscript.json"**. Then open that file and paste in `appsscript.json`. This turns on the YouTube Data API and sets the time zone to London.
+
+## 2. Run setup
+1. In the function dropdown, choose **setup** and click **Run**.
+2. Allow access when asked. Because this is your own script on a personal Gmail account, Google will say it is unverified. Click **Advanced → Go to CNX DJ**.
+3. Setup creates or updates the following. It's safe to run again after pasting in new code.
+   - **Request form**, saved in your Drive, with three fields: *Your name*, *Song title or YouTube link*, and *Artist (optional)*. The form's share link is in the execution log.
+   - **Requests**, **Queue** and **Playlists** tabs, plus **Cache**, **Library** and **Sources**.
+   - **Default base videos**, added to **Playlists** in the default order. Any video ID that can't be found is skipped and named in the log.
+   - **A trigger** that processes each request.
+   - **A nightly job** between 2am and 3am that:
+     - archives the previous day's requests and play history into a tab such as **Tue 08 Dec**;
+     - clears the day's requests and queue;
+     - refreshes the cache;
+     - updates the library.
+   - **An hourly weekend job** that only does anything on Saturday and Sunday (see below).
+
+## 3. Deploy the player
+1. Go to **Deploy → New deployment → Web app**.
+2. Set **Execute as** to Me and **Who has access** to Anyone. Click **Deploy** and copy the URL.
+3. Open the URL on the machine that plays the music and click **Start**.
+4. Optional: in Google Sites, go to **Insert → Embed → By URL** and paste the web app URL. You can embed the Form link the same way.
+
+When you change the code later:
+1. Run **setup** again.
+2. Go to **Deploy → Manage deployments → Edit → Version: New version**. The URL stays the same.
+
+## How requests are handled
+
+**YouTube links** are added directly, with no search.
+**Every video** must be 1:40–15:00 long, embeddable, not live, and not a Short.
+
+- **Video links:** any category and any version are accepted.
+- **Playlist links:** the first 15 playable videos are added, all together at the end of the queue. Videos that break the rules above, and songs already queued, are skipped. This includes links like `watch?v=…&list=…`.
+- **Other sites' links** are rejected.
+
+**Text requests** look for a match in this order, and the first one found is used:
+1. **Cache:** the same search was made before. Costs nothing.
+2. **Library:** a music video from your Sources that matches the title, and the artist if one was given. Costs nothing.
+3. **YouTube search:** videos only, never playlists or channels, in the Music category. Costs 101 units.
+
+**Picking a match:** among results whose title (and artist, if given) match the request, the most-viewed video wins. Music videos are allowed.
+
+**Blocked versions:** these are skipped unless the request itself contains the word:
+- sped up and slowed;
+- karaoke and covers;
+- acoustic and instrumental;
+- remix, nightcore, 8D and reverb.
+
+**Shorts:** videos shown in a vertical player, or tagged #shorts, are blocked. So are `youtube.com/shorts/` links.
+
+- **Search:** each search fetches 50 results, for the same cost as 10, so there are more versions to choose from.
+- **Player search box:** results follow the same rules, most-viewed first.
+
+**Cache:** the Cache keeps one row per video.
+- **queries:** every search phrase that led to the video.
+- **plays:** how many times it has played all the way through. Skips aren't counted.
+- **hits:** how many times the cache answered a request for it.
+- **link:** a clickable YouTube link, for checking the video. The Library and Queue tabs have one too.
+
+Songs picked from the player's search box are saved too.
+
+The **Result** column in **Requests** shows where each match came from, for example "Queued (cache)".
+
+## Building the library
+1. In the **Sources** tab, paste YouTube links in column A. These can be:
+   - channel links, using either `youtube.com/@handle` or `youtube.com/channel/…`;
+   - playlist links.
+2. Use **CNX DJ → Update library now** in the Sheet menu, or wait for the nightly job.
+
+**What gets pulled:** each source contributes up to its newest 500 videos. Only music-category videos of 15 minutes or less are kept.
+
+**Cost:** about 20 units per large channel, re-pulled weekly.
+
+**Clearing:** the Cache and Library were cleared once by setup when these rules changed. Sources were re-pulled after that.
+
+**Artist matching:** a channel source lets the Library match a requested artist to that channel. VEVO channels count as the artist's channel.
+
+**Topic channels as sources:** these usually have no @handle, so use their `/channel/UC…` link. If a Topic channel's uploads can't be listed, its row in Sources will show 0 videos.
+
+## Weekend maintenance
+An hourly job runs on Saturday and Sunday only. It works through these steps in order, picking up where it left off each hour:
+1. Re-checks every cached video. This costs 1 unit per 50 videos.
+2. Refreshes the base playlist titles.
+3. Re-pulls every Source. This costs about 2 units per 50 videos.
+
+The nightly refresh still runs every night as well.
+
+## The 30-day rule
+YouTube's API policy says stored details like video titles and channel names must be refreshed or deleted within 30 days.
+- **Cache:** each night, entries older than 25 days are re-checked. This costs about 1 unit per 50 videos. Videos that were removed, or that are no longer playable, are dropped.
+- **Library:** sources are re-pulled weekly. Library rows older than 30 days are deleted.
+
+## Base playlists
+- **The list:** the six default videos appear first, in their set order. After that, the list is ordered by most recently played.
+- **Playback:** a base video loops. A request interrupts it, and it resumes from the same point afterwards.
+  - A base playlist lets its current track finish before a request plays.
+  - A live stream is interrupted straight away.
+- **Adding more:** use **Search** on the left of the player to add playlists or live streams.
+- **Removing:** this can only be done in the Sheet, by deleting the row in the **Playlists** tab. The player has no remove button.
+
+## Queue controls
+Each song in **Up next** has two buttons:
+- **×** removes the song from the queue.
+- **⚑** flags the song as the wrong version and removes it from the queue.
+
+While a request is playing, **⚑ Wrong version** in Now Playing flags the song without skipping it.
+
+**Flagging:**
+- **Where it shows:** the **flagged** column in **Cache** and **Library** gets the date and time, and setup highlights flagged rows in light red.
+- **What it does:** a flagged video never plays again. It's blocked from typed requests (the next request for that song does a fresh search), pasted links, playlist links, the player's search box and base playlist tracks.
+- **To unflag:** clear the flagged cell.
+
+**Several player pages:** you can have the player open on more than one PC. Skipping or removing a song on one page also happens on the others within about 5 seconds. Every page that has been started plays sound, so mute the ones you only use for monitoring.
+
+## Limits
+- **YouTube quota:** 10,000 units a day. Only a real YouTube search is expensive (about 101 units), and cache or library hits cost nothing. Expect fewer than about 95 searches a day.
+- **Network:** the player page loads from `script.google.com` and `*.googleusercontent.com`. If it shows a blank page on the network, check that Fortinet allows `script.googleusercontent.com`.
+- **No sound:** click the unmute button on the YouTube player once.
