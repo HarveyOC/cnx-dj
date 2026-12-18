@@ -97,6 +97,12 @@
   .overlay p { color: var(--muted); margin: 0; }
   [hidden] { display: none !important; }
 
+  /* Monitor (?view=monitor): no video, queue can be dragged into a new order */
+  body.monitor .player, body.monitor #start { display: none; }
+  body.monitor #queue .item { cursor: grab; }
+  #queue .item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+  #queue .item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+
   @media (max-width: 800px) {
     main { grid-template-columns: 1fr; overflow-y: auto; }
     aside, section { overflow: visible; }
@@ -104,7 +110,7 @@
   }
 </style>
 </head>
-<body>
+<body<?!= monitor ? ' class="monitor"' : '' ?>>
   <header class="np">
     <div class="brand">CNX<span>DJ</span></div>
     <img id="npThumb" alt="" hidden>
@@ -165,6 +171,7 @@
 
 <script>
   const $ = id => document.getElementById(id);
+  const MONITOR = <?!= monitor ? 'true' : 'false' ?>; // monitor page: controls only, nothing plays here
   const api = new Proxy({}, {
     get: (_, fn) => (...args) => new Promise((ok, fail) =>
       google.script.run.withSuccessHandler(ok).withFailureHandler(fail)[fn](...args))
@@ -179,6 +186,12 @@
   const done = new Set();  // queue ids finished/removed locally (until the sheet catches up)
   let seenSkip = null;     // last remote skip seen (skips for base playlist tracks)
   let cooldownEnd = 0;     // local time when the search box can add again (from the server)
+  // Several started player pages: the oldest is the primary and decides what plays; the others follow it.
+  const sid = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now();
+  let isPrimary = false;
+  let got = 0;             // local time S was received (to move S.now.elapsed forward)
+  let busy = false, again = false;
+  let dragId = null;       // monitor: queue item being dragged
 
   /* ---------- helpers ---------- */
   function el(tag, cls, text) {
@@ -195,6 +208,10 @@
   function msg(t) { $('msg').textContent = t || ''; if (t) setTimeout(() => { if ($('msg').textContent === t) $('msg').textContent = ''; }, 5000); }
   function upcoming() { return S.queue.filter(i => !done.has(i.id)); }
   function activeBase() { return S.bases.find(b => b.id === S.activeId); }
+  function newKey(prefix) { return prefix + ':' + Date.now() + ':' + Math.random().toString(36).slice(2, 6); }
+  function who(it) { return it.requester + (it.time ? ' · ' + it.time : ''); }
+  // Primary's position now, from its last report.
+  function nowPos() { const n = S.now; return n ? n.elapsed + (n.playing ? (Date.now() - got) / 1000 : 0) : 0; }
 
   function itemRow(thumb, title, sub, extra) {
     const li = el('li', 'item');
@@ -213,8 +230,9 @@
       playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1 },
       events: {
         onReady: () => { playerReady = true; enableStart(); },
-        onStateChange: e => { if (e.data === YT.PlayerState.ENDED) next('played'); },
+        onStateChange: e => { if (e.data === YT.PlayerState.ENDED && isPrimary) next('played'); },
         onError: () => {
+          if (!isPrimary) return; // followers wait for the primary to move on
           if (mode === 'live' || mode === 'single') { mode = 'idle'; current = null; msg('Base video unavailable'); render(); }
           else next('skipped');
         }
@@ -231,7 +249,9 @@
   $('startBtn').onclick = () => {
     started = true;
     $('start').hidden = true;
-    playNext(); // runs inside the click so audio is allowed
+    // Runs inside the click so audio is allowed: join what the primary is playing, or start playing.
+    if (S.now) follow(); else playNext();
+    refresh();
   };
 
   /* ---------- playback ---------- */
@@ -240,10 +260,11 @@
     if (q.length) {
       const it = q[0];
       mode = 'request';
-      current = Object.assign({}, it, { by: 'Requested by ' + it.requester, requested: true });
+      current = Object.assign({}, it, { key: 'q:' + it.id, by: 'Requested by ' + who(it), requested: true });
       player.loadVideoById(it.videoId);
       api.startItem(it.id).catch(() => {});
       render();
+      refresh(); // tell the other pages straight away
       return;
     }
     playBase();
@@ -254,10 +275,11 @@
     if (!b) { stopIdle(); return; }
     if (b.kind === 'live' || b.kind === 'video') {
       mode = b.kind === 'live' ? 'live' : 'single';
-      current = { videoId: b.id, baseId: b.id, title: b.title, channel: b.channel, thumb: b.thumb,
+      current = { key: newKey('v'), videoId: b.id, baseId: b.id, title: b.title, channel: b.channel, thumb: b.thumb,
                   by: b.kind === 'live' ? 'Live stream' : 'Base video' };
       player.loadVideoById({ videoId: b.id, startSeconds: mode === 'single' ? (resume[b.id] || 0) : 0 });
       render();
+      refresh();
       return;
     }
     let t = tracks[b.id];
@@ -268,15 +290,44 @@
     if (!t.length) { msg('Playlist is empty'); stopIdle(); return; }
     const i = (b.position || 0) % t.length;
     mode = 'base';
-    current = Object.assign({}, t[i], { baseId: b.id, index: i, by: 'From ' + b.title });
+    current = Object.assign({}, t[i], { key: newKey('b'), baseId: b.id, index: i, by: 'From ' + b.title });
     player.loadVideoById(t[i].videoId);
     render();
+    refresh();
   }
 
   function stopIdle() {
     mode = 'idle'; current = null;
     if (player && player.stopVideo) player.stopVideo();
     render();
+  }
+
+  /* Follower: play what the primary is playing, at its position. */
+  function follow() {
+    const n = S.now;
+    if (!n) return;
+    if (n.mode === 'idle') { if (mode !== 'idle') stopIdle(); return; }
+    const pos = nowPos();
+    if (!current || current.key !== n.key) {
+      mode = n.mode;
+      current = { key: n.key, id: n.id, videoId: n.videoId, baseId: n.baseId, index: n.index, title: n.title,
+                  channel: n.channel, thumb: n.thumb, by: n.by, requested: n.mode === 'request' };
+      if (n.mode === 'live') player.loadVideoById(n.videoId);
+      else player.loadVideoById({ videoId: n.videoId, startSeconds: pos });
+      return;
+    }
+    const st = player.getPlayerState();
+    if (n.mode !== 'live' && n.playing && st === YT.PlayerState.PLAYING &&
+        Math.abs((player.getCurrentTime() || 0) - pos) > 4) player.seekTo(pos, true);
+  }
+
+  /* Primary: what this page is playing, for the other pages. */
+  function report() {
+    if (!current) return { key: 'idle', mode: 'idle' };
+    const st = player.getPlayerState ? player.getPlayerState() : -1;
+    return { key: current.key, mode, id: current.id || '', videoId: current.videoId, baseId: current.baseId || '',
+      index: current.index || 0, title: current.title, channel: current.channel, thumb: current.thumb, by: current.by,
+      pos: player.getCurrentTime() || 0, dur: player.getDuration() || 0, playing: st === YT.PlayerState.PLAYING };
   }
 
   function next(status) {
@@ -293,10 +344,11 @@
   }
 
   $('skip').onclick = () => {
-    if (!started) return;
-    // Requests: the sheet marks it skipped and other pages follow. Playlist tracks: send a skip to other pages.
-    if (mode === 'base' && current) api.skipBase(current.videoId).then(id => { seenSkip = id; }).catch(() => {});
-    next('skipped');
+    if (!current) return;
+    if (started && isPrimary) { next('skipped'); return; }
+    // Monitor and follower pages ask the primary to skip.
+    msg('Skipping…');
+    api.skipNow(current.key).then(refresh).catch(() => msg('Could not skip'));
   };
 
   $('npFlag').onclick = () => {
@@ -308,30 +360,60 @@
 
   /* ---------- data ---------- */
   async function refresh() {
-    try { S = await api.getState(); } catch (e) { return; }
-    cooldownEnd = Date.now() + (S.cooldown || 0);
+    if (busy) { again = true; return; }
+    busy = true;
+    try {
+      try { S = started ? await api.poll(sid, isPrimary ? report() : null) : await api.getState(); }
+      catch (e) { return; }
+      got = Date.now();
+      cooldownEnd = Date.now() + (S.cooldown || 0);
+      if (MONITOR) showNow();
+      else if (started) {
+        const wasPrimary = isPrimary;
+        isPrimary = !!S.primary;
+        if (isPrimary) lead(wasPrimary); else { if (S.skip) seenSkip = S.skip.id; follow(); }
+      }
+      render();
+    } finally {
+      busy = false;
+      if (again) { again = false; refresh(); }
+    }
+  }
+
+  /* Primary: react to the sheet (skips, removals, new requests, base changes). */
+  function lead(wasPrimary) {
     // keep local base positions ahead of the sheet
     if (current && current.baseId) {
       const b = S.bases.find(x => x.id === current.baseId);
-      if (b) b.position = Math.max(b.position, current.index);
+      if (b) b.position = Math.max(b.position, current.index || 0);
     }
-    // Another page skipped/removed the request playing here: move on.
-    if (started && mode === 'request' && current && !S.queue.some(i => i.id === current.id)) {
+    const skip = S.skip && S.skip.id !== seenSkip ? S.skip : null;
+    if (S.skip) seenSkip = S.skip.id;
+    if (skip && current && skip.key === current.key) return next('skipped');
+    // The request playing here was skipped/removed elsewhere: move on.
+    if (mode === 'request' && current && !S.queue.some(i => i.id === current.id)) {
       done.add(current.id);
-      playNext();
+      return playNext();
     }
-    // Another page skipped the playlist track playing here.
-    else if (S.skip && S.skip.id !== seenSkip) {
-      seenSkip = S.skip.id;
-      if (started && mode === 'base' && current && current.videoId === S.skip.videoId) next('skipped');
-    }
+    // Just took over from a primary that closed, and this page's copy had already ended.
+    if (!wasPrimary && mode !== 'idle' && player.getPlayerState() === YT.PlayerState.ENDED) return next('played');
     // requests interrupt idle, live streams and base videos straight away; playlists wait for the current track
-    if (started && ['idle', 'live', 'single'].includes(mode) && upcoming().length) {
+    if (['idle', 'live', 'single'].includes(mode) && upcoming().length) {
       if (mode === 'single') resume[current.baseId] = player.getCurrentTime() || 0;
-      playNext();
+      return playNext();
     }
-    else if (started && mode === 'idle' && activeBase()) playBase();
-    render();
+    if (mode === 'idle' && activeBase()) return playBase();
+    // A different base was chosen (or this one removed) on another page or the monitor.
+    if (['base', 'live', 'single'].includes(mode) && current && current.baseId !== S.activeId) return playBase();
+    if (!wasPrimary) refresh(); // report straight away
+  }
+
+  /* Monitor: show what the primary is playing. */
+  function showNow() {
+    const n = S.now;
+    const flagged = !!(n && current && current.key === n.key && current.flagged);
+    mode = n ? n.mode : 'idle';
+    current = n && n.mode !== 'idle' ? Object.assign({}, n, { requested: n.mode === 'request', flagged }) : null;
   }
 
   /* ---------- rendering ---------- */
@@ -352,6 +434,11 @@
     const q = upcoming().filter(i => !(mode === 'request' && current && i.id === current.id));
     const total = q.reduce((sum, it) => sum + (it.seconds || 0), 0);
     $('count').textContent = q.length ? '(' + q.length + ' · ' + fmt(total) + ')' : '';
+    if (!dragId) renderQueue(q); // don't redraw under a drag
+    renderBases();
+  }
+
+  function renderQueue(q) {
     const ql = $('queue'); ql.replaceChildren();
     if (!q.length) ql.append(el('li', 'empty', activeBase() ? 'Queue empty — base playlist will keep playing.' : 'Queue empty.'));
     q.forEach((it, n) => {
@@ -361,10 +448,48 @@
       const x = el('button', 'x', '×'); x.title = 'Remove from the queue';
       x.onclick = () => queueAction(it, 'removeItem', 'Removed: ' + it.title);
       actions.append(flag, x);
-      ql.append(itemRow(it.thumb, it.title, it.channel + ' · ' + fmt(it.seconds) + ' · ' + it.requester,
-        { before: el('span', 'qnum', n + 1), after: actions }));
+      const li = itemRow(it.thumb, it.title, it.channel + ' · ' + fmt(it.seconds) + ' · ' + who(it),
+        { before: el('span', 'qnum', n + 1), after: actions });
+      if (MONITOR) dragRow(li, it, q[n + 1]);
+      ql.append(li);
     });
+  }
 
+  /* Monitor: drag a queue row onto another to move it above or below that row. */
+  function dragRow(li, it, nextIt) {
+    li.draggable = true;
+    const below = e => { const r = li.getBoundingClientRect(); return e.clientY - r.top > r.height / 2; };
+    const clear = () => li.classList.remove('drop-before', 'drop-after');
+    li.ondragstart = e => { dragId = it.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', it.id); };
+    li.ondragend = () => { dragId = null; render(); };
+    li.ondragover = e => {
+      if (!dragId) return;
+      e.preventDefault();
+      li.classList.toggle('drop-after', below(e));
+      li.classList.toggle('drop-before', !below(e));
+    };
+    li.ondragleave = clear;
+    li.ondrop = e => {
+      e.preventDefault(); clear();
+      const id = dragId; dragId = null;
+      const beforeId = below(e) ? (nextIt ? nextIt.id : '') : it.id;
+      if (id && id !== beforeId) moveTo(id, beforeId);
+    };
+  }
+
+  async function moveTo(id, beforeId) {
+    const item = S.queue.find(i => i.id === id);
+    if (!item) return;
+    const rest = S.queue.filter(i => i !== item); // show the new order straight away
+    const at = beforeId ? rest.findIndex(i => i.id === beforeId) : rest.length;
+    rest.splice(at < 0 ? rest.length : at, 0, item);
+    S.queue = rest;
+    render();
+    try { S = await api.moveItem(id, beforeId); } catch (e) { msg('Could not move the song'); }
+    render();
+  }
+
+  function renderBases() {
     const bl = $('bases'); bl.replaceChildren();
     if (!S.bases.length) bl.append(el('li', 'empty', 'No base playlists yet — use Search.'));
     S.bases.forEach(b => {
@@ -374,6 +499,16 @@
       li.querySelector('.s').replaceWith(sub);
       if (b.id === S.activeId) li.classList.add('active');
       li.onclick = () => chooseBase(b.id);
+      if (MONITOR) { // monitor only: remove a base (click twice to confirm)
+        const x = el('button', 'x', '×'); x.title = 'Remove this base playlist';
+        x.onclick = async e => {
+          e.stopPropagation();
+          if (x.textContent === '×') { x.textContent = 'Remove?'; setTimeout(() => { x.textContent = '×'; }, 3000); return; }
+          try { S = await api.removeBase(b.id); msg('Removed: ' + b.title); } catch (err) { msg('Could not remove'); }
+          render();
+        };
+        li.append(x);
+      }
       bl.append(li);
     });
   }
@@ -386,8 +521,14 @@
   }
 
   function progress() {
-    if (!playerReady || !current || !player.getDuration) return;
-    const t = player.getCurrentTime() || 0, d = player.getDuration() || 0;
+    let t, d;
+    if (MONITOR) {
+      if (!current) { $('npBar').style.width = '0'; $('npTime').textContent = ''; return; }
+      d = current.dur || 0; t = d ? Math.min(nowPos(), d) : nowPos();
+    } else {
+      if (!playerReady || !current || !player.getDuration) return;
+      t = player.getCurrentTime() || 0; d = player.getDuration() || 0;
+    }
     $('npBar').style.width = (mode === 'live' || !d) ? '100%' : Math.min(100, t / d * 100) + '%';
     $('npTime').textContent = mode === 'live' ? 'LIVE' : (d ? fmt(t) + ' / ' + fmt(d) : '');
   }
@@ -415,8 +556,8 @@
         add.disabled = true;
         S = await api.addBase(r);
         list.replaceChildren(); $('basePanel').hidden = true; $('baseQ').value = '';
-        if (started && mode !== 'request') playBase();
         render();
+        refresh(); // the primary switches to it
       };
       list.append(itemRow(r.thumb, r.title, r.channel, { after: add }));
     });
@@ -424,8 +565,8 @@
 
   async function chooseBase(id) {
     S = await api.setActiveBase(id);
-    if (started && mode !== 'request') playBase();
     render();
+    refresh(); // the primary switches to it
   }
 
   /* ---------- song search ---------- */
@@ -462,9 +603,22 @@
 
   /* ---------- boot ---------- */
   (async function init() {
+    if (!MONITOR) { // the monitor doesn't load the YouTube player
+      const yt = document.createElement('script');
+      yt.src = 'https://www.youtube.com/iframe_api';
+      document.body.append(yt);
+    }
     try { S = await api.getState(); } catch (e) {}
+    got = Date.now();
     cooldownEnd = Date.now() + (S.cooldown || 0);
     seenSkip = S.skip ? S.skip.id : null;
+    if (MONITOR) {
+      showNow(); render();
+      setInterval(refresh, 5000);
+      setInterval(progress, 1000);
+      setInterval(showCooldown, 1000);
+      return;
+    }
     const b = activeBase();
     if (b && b.kind === 'playlist') {
       try { tracks[b.id] = await api.getPlaylistTracks(b.id); } catch (e) {}
@@ -477,6 +631,5 @@
     setInterval(showCooldown, 1000);
   })();
 </script>
-<script src="https://www.youtube.com/iframe_api"></script>
 </body>
 </html>

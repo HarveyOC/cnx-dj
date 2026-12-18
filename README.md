@@ -107,10 +107,10 @@ YouTube's API policy says stored details like video titles and channel names mus
   - A base playlist lets its current track finish before a request plays.
   - A live stream is interrupted straight away.
 - **Adding more:** use **Search** on the left of the player to add playlists or live streams.
-- **Removing:** this can only be done in the Sheet, by deleting the row in the **Playlists** tab. The player has no remove button.
+- **Removing:** use **×** next to it on the monitor page (click twice to confirm), or delete the row in the **Playlists** tab. The player page has no remove button.
 
 ## Queue controls
-Each song in **Up next** has two buttons:
+Each song in **Up next** shows who requested it and when (e.g. `Harvey · 14:32`), and has two buttons:
 - **×** removes the song from the queue.
 - **⚑** flags the song as the wrong version and removes it from the queue.
 
@@ -121,7 +121,14 @@ While a request is playing, **⚑ Wrong version** in Now Playing flags the song 
 - **What it does:** a flagged video never plays again. It's blocked from typed requests (the next request for that song does a fresh search), pasted links, playlist links, the player's search box and base playlist tracks.
 - **To unflag:** clear the flagged cell.
 
-**Several player pages:** you can have the player open on more than one PC. Skipping or removing a song on one page also happens on the others within about 5 seconds. Every page that has been started plays sound, so mute the ones you only use for monitoring.
+**Several player pages:** you can have the player open on more than one PC. The page that was started first (and is still open) is the **primary**: it decides what plays. Every other started page follows it within about 5 seconds: the same song, kept within a few seconds of the primary's position. Skipping, removing or choosing a base on any page goes to the primary. If the primary is closed, the next-oldest page takes over after about 20 seconds and carries on from where it is. Reloading a page makes it the newest.
+
+## Queue monitor
+Add `?view=monitor` to the web app URL (e.g. `https://script.google.com/macros/s/…/exec?view=monitor`). The monitor plays nothing. It shows what the primary player is playing, and can:
+- skip the current song and flag it as the wrong version;
+- remove or flag songs in **Up next**, and drag them into a new order;
+- add songs with the search box (same 2-minute cooldown);
+- switch, add and remove base playlists, videos and live streams.
 
 ## Limits
 - **YouTube quota:** 10,000 units a day. Only a real YouTube search is expensive (about 101 units), and cache or library hits cost nothing. Expect fewer than about 95 searches a day.

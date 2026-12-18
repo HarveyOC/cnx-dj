@@ -48,6 +48,8 @@ const props = PropertiesService.getScriptProperties();
 
 // Player search box: one successful add per 2 minutes across all player pages (form requests have no cooldown).
 const ADD_COOLDOWN_MS = 2 * 60 * 1000;
+// A started player page that hasn't checked in for this long no longer counts (the next-oldest becomes primary).
+const SESSION_MS = 20 * 1000;
 
 /* ------------------------------------------------------------------ */
 /* Setup: tabs, request form, default base videos and triggers.        */
@@ -503,20 +505,25 @@ function weekendWork() {
 /* ------------------------------------------------------------------ */
 /* Web app                                                             */
 /* ------------------------------------------------------------------ */
-function doGet() {
-  return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('CNX DJ')
+/* The player page; add ?view=monitor to the web app URL for the monitor (controls only, no video). */
+function doGet(e) {
+  const t = HtmlService.createTemplateFromFile('Index');
+  t.monitor = !!(e && e.parameter && e.parameter.view === 'monitor');
+  return t.evaluate()
+    .setTitle(t.monitor ? 'CNX DJ Monitor' : 'CNX DJ')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL); // allows embedding in Google Sites
 }
 
 /* Called by the player page */
 function getState() {
+  const tz = Session.getScriptTimeZone();
   const queue = activeQueue_()
     .sort((a, b) => (b.status === 'playing') - (a.status === 'playing'))
     .map(r => ({
       id: r.id, videoId: r.videoId, title: String(r.title), channel: String(r.channel),
-      seconds: +r.seconds || 0, thumb: String(r.thumb), requester: String(r.requester)
+      seconds: +r.seconds || 0, thumb: String(r.thumb), requester: String(r.requester),
+      time: r.added instanceof Date ? Utilities.formatDate(r.added, tz, 'HH:mm') : ''
     }));
   // Most recently played first; never-played ones keep their sheet order.
   const bases = rows_(BASES)
@@ -525,8 +532,48 @@ function getState() {
       id: r.id, kind: String(r.kind), title: String(r.title), channel: String(r.channel),
       thumb: String(r.thumb), position: +r.position || 0
     }));
+  // What the primary player is playing, with its position now (only while a player page is checking in).
+  const now = liveSessions_().length ? JSON.parse(props.getProperty('NOW') || 'null') : null;
+  if (now) {
+    now.elapsed = now.mode === 'live' ? 0 : now.pos + (now.playing ? (Date.now() - now.at) / 1000 : 0);
+    if (now.dur) now.elapsed = Math.min(now.elapsed, now.dur);
+  }
   return { queue, bases, activeId: bases.length ? bases[0].id : null, skip: JSON.parse(props.getProperty('SKIP') || 'null'),
-    cooldown: cooldownLeft_() };
+    cooldown: cooldownLeft_(), now };
+}
+
+/* Started player pages call this every 5 s. The oldest page still checking in is the primary: it decides what
+   plays and reports it here, and every other player page follows it. */
+function poll(sid, report) {
+  sid = String(sid).slice(0, 64);
+  const primary = withLock_(() => {
+    const t = Date.now();
+    const sessions = {};
+    liveSessions_().forEach(x => { sessions[x.sid] = x; });
+    sessions[sid] = { sid, since: sessions[sid] ? sessions[sid].since : t, seen: t };
+    props.setProperty('SESSIONS', JSON.stringify(Object.keys(sessions).map(k => sessions[k])));
+    const first = Object.keys(sessions).map(k => sessions[k]).sort((a, b) => a.since - b.since)[0];
+    if (first.sid !== sid) return false;
+    if (report) props.setProperty('NOW', JSON.stringify(cleanReport_(report, t)));
+    return true;
+  });
+  return Object.assign(getState(), { primary });
+}
+
+function liveSessions_() {
+  const t = Date.now();
+  return JSON.parse(props.getProperty('SESSIONS') || '[]').filter(x => t - x.seen < SESSION_MS);
+}
+
+function cleanReport_(r, at) {
+  const s = (v, n) => String(v == null ? '' : v).slice(0, n || 200);
+  const thumb = s(r.thumb, 300);
+  return {
+    key: s(r.key, 120), mode: ['request', 'base', 'single', 'live'].includes(r.mode) ? r.mode : 'idle',
+    id: s(r.id, 64), videoId: s(r.videoId, 20), baseId: s(r.baseId, 64), index: +r.index || 0,
+    title: s(r.title), channel: s(r.channel), by: s(r.by), thumb: /^https:\/\/i\d?\.ytimg\.com\//.test(thumb) ? thumb : '',
+    pos: +r.pos || 0, dur: +r.dur || 0, playing: !!r.playing, at
+  };
 }
 
 function startItem(id) {
@@ -556,11 +603,33 @@ function flagPlaying(id) {
   return true;
 }
 
-/* Tells every open player page to skip a base playlist track. */
-function skipBase(videoId) {
-  const token = { id: Utilities.getUuid(), videoId: String(videoId) };
-  props.setProperty('SKIP', JSON.stringify(token));
-  return token.id;
+/* Skips what the primary player is playing (from a follower page or the monitor). */
+function skipNow(key) {
+  const now = JSON.parse(props.getProperty('NOW') || 'null');
+  if (!now || now.key !== String(key)) return getState(); // it has already moved on
+  if (now.mode === 'request') finishItem(now.id, 'skipped');
+  props.setProperty('SKIP', JSON.stringify({ id: Utilities.getUuid(), key: now.key }));
+  return getState();
+}
+
+/* Monitor: moves a queued song to just before another (to the top if that one isn't queued, to the end if
+   beforeId is empty). Rows swap places in the sheet, so sheet order stays the queue order. */
+function moveItem(id, beforeId) {
+  return withLock_(() => {
+    const queued = rows_(QUEUE).filter(r => r.status === 'queued');
+    const from = queued.findIndex(r => r.id === String(id));
+    if (from < 0) return getState();
+    const order = queued.slice();
+    const item = order.splice(from, 1)[0];
+    let to = beforeId ? order.findIndex(r => r.id === String(beforeId)) : order.length;
+    if (to < 0) to = 0;
+    order.splice(to, 0, item);
+    const sh = sheet_(QUEUE);
+    order.forEach((r, i) => {
+      if (r !== queued[i]) sh.getRange(queued[i]._row, 1, 1, HEADERS[QUEUE].length).setValues([toRow_(QUEUE, r)]);
+    });
+    return getState();
+  });
 }
 
 function setQueueStatus_(id, status) {
@@ -643,6 +712,19 @@ function addBase(b) {
       const thumb = /^https:\/\/i\d?\.ytimg\.com\//.test(b.thumb) ? b.thumb : '';
       sheet_(BASES).appendRow([id, b.kind === 'live' ? 'live' : 'playlist',
         String(b.title), String(b.channel), thumb, Date.now(), 0].map(textAll_));
+    }
+    return getState();
+  });
+}
+
+/* Monitor: deletes a base playlist, video or live stream. */
+function removeBase(id) {
+  return withLock_(() => {
+    const sh = sheet_(BASES);
+    const r = rows_(BASES).find(x => x.id === String(id));
+    if (r) {
+      if (sh.getMaxRows() - sh.getFrozenRows() > 1) sh.deleteRow(r._row);
+      else sh.getRange(r._row, 1, 1, HEADERS[BASES].length).clearContent();
     }
     return getState();
   });

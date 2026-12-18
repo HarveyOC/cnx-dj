@@ -5,7 +5,7 @@ Everything runs on Google Apps Script because the network (Fortinet) blocks most
 
 ## Files
 - `Code.gs` — all server code, bound to the "CNX DJ" Google Sheet.
-- `Index.html` — the player page (YouTube IFrame API), served by `doGet()`.
+- `Index.html` — the player page (YouTube IFrame API), served by `doGet()` as a template; `?view=monitor` serves it as the queue monitor (no video).
 - `appsscript.json` — manifest: time zone Europe/London, YouTube Data API v3 advanced service, web app runs as the owner with anonymous access.
 - `README.md` — setup and user-facing behaviour. Update it when behaviour changes.
 
@@ -43,8 +43,10 @@ Always say which of these an edit needs. The owner often wants full files as pla
 
 ## Player behaviour
 - Requests play first; empty queue falls back to the most recently played base. Requests wait for a playlist track to end, but interrupt live streams and base videos (base videos resume).
-- Several player pages can be open; skip/remove sync through the sheet (and a `SKIP` script property for playlist tracks) on a 5-second poll.
-- Queue rows have ⚑ (flag + remove) and × (remove). Now Playing has a flag button for requests. Base playlists can't be removed from the player.
+- Several player pages can be open. Started pages `poll()` every 5 s (`SESSIONS` script property); the oldest still checking in is the primary, reports what it plays to `NOW`, and the others follow it (same song and position). Skips from other pages/the monitor go through `skipNow` (`SKIP` script property, plus the sheet for requests).
+- Monitor (`?view=monitor`): skip, flag, remove, drag to reorder (`moveItem` swaps sheet rows so sheet order = queue order), search box, switch/add/remove bases.
+- Request time (`added`, HH:mm) is shown next to the requester.
+- Queue rows have ⚑ (flag + remove) and × (remove). Now Playing has a flag button for requests. Base playlists can be removed only from the monitor.
 - Accent colour `#25e2cc`.
 
 ## Working preferences
