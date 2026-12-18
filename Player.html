@@ -21,6 +21,7 @@
   let isPrimary = false;
   let got = 0;             // local time S was received (to move S.now.elapsed forward)
   let busy = false, again = false;
+  let pausedHere = false;  // primary: this page saw the global pause (so it restarts the song when play is pressed)
 
   /* ---------- helpers ---------- */
   function fmt(s) {
@@ -41,7 +42,7 @@
       playerVars: { autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1 },
       events: {
         onReady: () => { playerReady = true; if (loaded) ready(); },
-        onStateChange: e => { if (e.data === YT.PlayerState.ENDED && isPrimary) next('played'); },
+        onStateChange: e => { if (e.data === YT.PlayerState.ENDED && isPrimary && !S.paused) next('played'); },
         onError: () => {
           if (!isPrimary) return; // followers wait for the primary to move on
           if (mode === 'live' || mode === 'single') { mode = 'idle'; current = null; msg('Base video unavailable'); render(); }
@@ -66,7 +67,7 @@
       const it = q[0];
       mode = 'request';
       current = Object.assign({}, it, { key: 'q:' + it.id, by: 'Requested by ' + who(it), requested: true });
-      player.loadVideoById(it.videoId);
+      load(it.videoId);
       api.startItem(it.id).catch(() => {});
       render();
       refresh(); // tell the other pages straight away
@@ -82,7 +83,7 @@
       mode = b.kind === 'live' ? 'live' : 'single';
       current = { key: newKey('v'), videoId: b.id, baseId: b.id, title: b.title, channel: b.channel, thumb: b.thumb,
                   by: b.kind === 'live' ? 'Live stream' : 'Base video' };
-      player.loadVideoById({ videoId: b.id, startSeconds: mode === 'single' ? (resume[b.id] || 0) : 0 });
+      load({ videoId: b.id, startSeconds: mode === 'single' ? (resume[b.id] || 0) : 0 });
       render();
       refresh();
       return;
@@ -96,7 +97,7 @@
     const i = (b.position || 0) % t.length;
     mode = 'base';
     current = Object.assign({}, t[i], { key: newKey('b'), baseId: b.id, index: i, by: 'From ' + b.title });
-    player.loadVideoById(t[i].videoId);
+    load(t[i].videoId);
     render();
     refresh();
   }
@@ -117,13 +118,45 @@
       mode = n.mode;
       current = { key: n.key, id: n.id, videoId: n.videoId, baseId: n.baseId, index: n.index, title: n.title,
                   channel: n.channel, thumb: n.thumb, by: n.by, requested: n.mode === 'request' };
-      if (n.mode === 'live') player.loadVideoById(n.videoId);
-      else player.loadVideoById({ videoId: n.videoId, startSeconds: pos });
+      if (n.mode === 'live') load(n.videoId);
+      else load({ videoId: n.videoId, startSeconds: pos });
       return;
     }
+    if (S.paused) { hold(); return; }
     const st = player.getPlayerState();
     if (n.mode !== 'live' && n.playing && st === YT.PlayerState.PLAYING &&
         Math.abs((player.getCurrentTime() || 0) - pos) > 4) player.seekTo(pos, true);
+  }
+
+  /* Loads a video; while everything is paused it is only cued, so it waits for play. */
+  function load(v) {
+    if (S.paused) player.cueVideoById(v); else player.loadVideoById(v);
+  }
+
+  /* Pauses this page's player (global pause). */
+  function hold() {
+    if (!player || !player.getPlayerState) return;
+    const st = player.getPlayerState();
+    if (st === YT.PlayerState.PLAYING || st === YT.PlayerState.BUFFERING) player.pauseVideo();
+  }
+
+  /* Global pause/play, from any page. Play restarts the paused song from 0:00 (the primary does it). */
+  async function setPause(on) {
+    S.paused = on;
+    if (on && started) hold();
+    render();
+    try { S = await api.setPaused(on); } catch (e) { msg('Could not ' + (on ? 'pause' : 'play')); }
+    refresh();
+  }
+
+  /* Primary, after a pause: the same song again from the start, under a new key so the other pages reload it. */
+  function restartCurrent() {
+    current.key = String(current.key).split('~')[0] + '~' + Date.now();
+    if (mode === 'single') resume[current.baseId] = 0;
+    if (mode === 'live') load(current.videoId);
+    else load({ videoId: current.videoId, startSeconds: 0 });
+    render();
+    refresh();
   }
 
   /* Primary: what this page is playing, for the other pages. */
@@ -177,6 +210,10 @@
       const b = S.bases.find(x => x.id === current.baseId);
       if (b) b.position = Math.max(b.position, current.index || 0);
     }
+    // Paused everywhere: hold the song; skips and removals wait until play is pressed.
+    if (S.paused) { pausedHere = true; hold(); if (!wasPrimary) refresh(); return; }
+    const resumed = pausedHere;
+    pausedHere = false;
     const skip = S.skip && S.skip.id !== seenSkip ? S.skip : null;
     if (S.skip) seenSkip = S.skip.id;
     if (skip && current && skip.key === current.key) return next('skipped');
@@ -187,6 +224,8 @@
     }
     // Just took over from a primary that closed, and this page's copy had already ended.
     if (!wasPrimary && mode !== 'idle' && player.getPlayerState() === YT.PlayerState.ENDED) return next('played');
+    // Play pressed after a pause: the paused song starts again from 0:00.
+    if (resumed && current) return restartCurrent();
     // requests interrupt idle, live streams and base videos straight away; playlists wait for the current track
     if (['idle', 'live', 'single'].includes(mode) && upcoming().length) {
       if (mode === 'single') resume[current.baseId] = player.getCurrentTime() || 0;

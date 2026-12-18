@@ -116,6 +116,8 @@ Each song in **Up next** shows who requested it and when (e.g. `Harvey · 14:32`
 
 While a request is playing, **⚑ Wrong version** in Now Playing flags the song without skipping it.
 
+**Pause:** **⏸ Pause** on the player, the monitor or the visualiser pauses the song on every page and shows **Paused**. The button then says **▶ Play**. Pressing it plays the paused song again from 0:00. While paused, nothing new starts: a skip moves on to the next song, but that song waits for Play. The pause stays on through page reloads until someone presses Play.
+
 **Flagging:**
 - **Where it shows:** the **flagged** column in **Cache** and **Library** gets the date and time, and setup highlights flagged rows in light red.
 - **What it does:** a flagged video never plays again. It's blocked from typed requests (the next request for that song does a fresh search), pasted links, playlist links, the player's search box and base playlist tracks.
@@ -125,7 +127,7 @@ While a request is playing, **⚑ Wrong version** in Now Playing flags the song 
 
 ## Queue monitor
 Add `?view=monitor` to the web app URL (e.g. `https://script.google.com/macros/s/…/exec?view=monitor`). The monitor plays nothing. It shows what the primary player is playing, and can:
-- skip the current song and flag it as the wrong version;
+- pause or play everything, skip the current song, and flag it as the wrong version;
 - remove or flag songs in **Up next**, and drag them into a new order;
 - add songs with the search box (same 2-minute cooldown);
 - switch, add and remove base playlists, videos and live streams.
@@ -135,6 +137,7 @@ Add `?view=visualiser` to the web app URL (e.g. `https://script.google.com/macro
 - **Now playing:** the thumbnail in the middle of a spinning ring, the title, the channel, who requested it and when, and how far in it is.
 - **Queue length:** how many songs are up next, and how long they last.
 - **Pop-ups:** each song that joins the queue (from the form, a search box or a playlist link) shows a pop-up with its title and requester. A playlist link shows one pop-up for all of its songs.
+- **Pause:** the pause button next to the mute button pauses every page (see Pause above), and the ring stops spinning.
 - **Sound:** it's a player page. Click **Start** once to start it, and it then plays like any other player page. It follows the primary, or becomes the primary if it's the oldest open page. The **speaker button** at the bottom left mutes it.
 - **Video:** the YouTube video plays in a small window in the bottom-right corner. YouTube's rules say the player must stay visible while it plays.
 

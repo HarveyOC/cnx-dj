@@ -115,7 +115,7 @@
     <div class="brand">CNX<span>DJ</span></div>
     <img id="npThumb" alt="" hidden>
     <div class="np-text">
-      <div class="label">Now playing</div>
+      <div class="label" id="npLabel">Now playing</div>
       <div id="npTitle">Nothing playing</div>
       <div id="npSub"></div>
       <div id="npBy"></div>
@@ -148,6 +148,7 @@
     <section>
       <div class="player"><div id="player"></div></div>
       <div class="controls">
+        <button id="pause">⏸ Pause</button>
         <button id="skip" class="primary">Skip ⏭</button>
         <span id="mode"></span>
       </div>
@@ -217,6 +218,8 @@
     api.skipNow(current.key).then(refresh).catch(() => msg('Could not skip'));
   };
 
+  $('pause').onclick = () => setPause(!S.paused);
+
   $('npFlag').onclick = () => {
     if (mode !== 'request' || !current) return;
     current.flagged = true;
@@ -236,7 +239,9 @@
     if (current && current.thumb) $('npThumb').src = current.thumb;
     $('npFlag').hidden = !(mode === 'request' && current);
     $('npFlag').disabled = !!(current && current.flagged);
-    $('mode').textContent = { idle: 'Idle', request: 'Playing a request', base: 'Playing base playlist',
+    $('pause').textContent = S.paused ? '▶ Play' : '⏸ Pause';
+    $('npLabel').textContent = S.paused ? 'Paused' : 'Now playing';
+    $('mode').textContent = S.paused ? 'Paused — press Play to restart the song' : { idle: 'Idle', request: 'Playing a request', base: 'Playing base playlist',
       single: 'Playing base video', live: 'Playing live stream' }[mode];
 
     const q = upcoming().filter(i => !(mode === 'request' && current && i.id === current.id));

@@ -37,7 +37,7 @@
       const playing = started ? current : (n ? Object.assign({}, n, { requested: n.mode === 'request' }) : null);
       const playingId = playing && (started ? mode : n.mode) === 'request' ? playing.id : null;
       return {
-        loaded, ready: loaded && playerReady, started, mode: started ? mode : (n ? n.mode : 'idle'), playing,
+        loaded, ready: loaded && playerReady, started, paused: !!S.paused, mode: started ? mode : (n ? n.mode : 'idle'), playing,
         queue: upcoming().filter(i => i.id !== playingId)
       };
     },
@@ -53,6 +53,7 @@
       document.body.classList.add('started');
       startPlayback(); // inside the click so audio is allowed
     },
+    setPaused(on) { setPause(on); },
     setMuted(muted) {
       if (player && player.mute) { if (muted) player.mute(); else player.unMute(); }
     }

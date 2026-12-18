@@ -28,6 +28,7 @@ export type Snapshot = {
   loaded: boolean
   ready: boolean
   started: boolean
+  paused: boolean // global pause
   mode: string
   playing: Playing | null
   queue: QueueItem[] // up next, without the song playing now
@@ -37,6 +38,7 @@ type Bridge = {
   snap: () => Snapshot
   position: () => { t: number; d: number; live: boolean }
   start: () => void
+  setPaused: (paused: boolean) => void
   setMuted: (muted: boolean) => void
 }
 

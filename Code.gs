@@ -552,7 +552,7 @@ function getState() {
     if (now.dur) now.elapsed = Math.min(now.elapsed, now.dur);
   }
   return { queue, bases, activeId: bases.length ? bases[0].id : null, skip: JSON.parse(props.getProperty('SKIP') || 'null'),
-    cooldown: cooldownLeft_(), now };
+    cooldown: cooldownLeft_(), now, paused: props.getProperty('PAUSED') === '1' };
 }
 
 /* Started player pages call this every 5 s. The oldest page still checking in is the primary: it decides what
@@ -614,6 +614,13 @@ function flagPlaying(id) {
   const r = rows_(QUEUE).find(x => x.id === id);
   if (r) flagVideo_(r);
   return true;
+}
+
+/* Global pause (player pages, monitor, visualiser): every player page holds its song; play restarts it. */
+function setPaused(on) {
+  if (on) props.setProperty('PAUSED', '1');
+  else props.deleteProperty('PAUSED');
+  return getState();
 }
 
 /* Skips what the primary player is playing (from a follower page or the monitor). */

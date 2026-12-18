@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
-import { PlayIcon, VolumeHighIcon, VolumeOffIcon } from '@hugeicons/core-free-icons'
+import { PauseIcon, PlayIcon, VolumeHighIcon, VolumeOffIcon } from '@hugeicons/core-free-icons'
 
 import { GlassButton, GlassCard } from '@/components/liquid-glass'
 import { GlassToast, GlassToastDescription, GlassToastTitle, GlassToaster, toast } from '@/components/liquid-glass/glass-toast'
@@ -82,23 +82,25 @@ function Background() {
 }
 
 /** The thumbnail in the middle of a spinning ring. */
-function Disc({ videoId, thumb }: { videoId?: string; thumb?: string }) {
+function Disc({ videoId, thumb, paused }: { videoId?: string; thumb?: string; paused: boolean }) {
+  const hold = { animationPlayState: paused ? 'paused' : 'running' } as const
   const [src, setSrc] = useState('')
   useEffect(() => setSrc(videoId ? bigThumb(videoId) : ''), [videoId])
   // YouTube has no large thumbnail for some videos: it sends a small grey picture instead.
   const fallback = () => setSrc(thumb || '')
   return (
     <div className="relative aspect-square w-[min(46vh,40vw)]">
-      <div className="vis-breathe absolute -inset-[12%] rounded-full" style={{ background: 'radial-gradient(closest-side, rgba(37,226,204,0.35), rgba(37,226,204,0))' }} />
+      <div className="vis-breathe absolute -inset-[12%] rounded-full" style={{ ...hold, background: 'radial-gradient(closest-side, rgba(37,226,204,0.35), rgba(37,226,204,0))' }} />
       <div
         className="vis-spin absolute -inset-[5%] rounded-full"
         style={{
+          ...hold,
           background: 'conic-gradient(from 0deg, rgba(37,226,204,0) 0deg, #25e2cc 110deg, #7c6cff 220deg, rgba(124,108,255,0) 300deg)',
           mask: 'radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px))',
           WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px))',
         }}
       />
-      <div className="vis-spin-back absolute -inset-[10%] rounded-full border border-dashed border-white/15" />
+      <div className="vis-spin-back absolute -inset-[10%] rounded-full border border-dashed border-white/15" style={hold} />
       <div className="absolute inset-0 overflow-hidden rounded-full bg-white/5 shadow-[0_30px_80px_rgba(0,0,0,0.6)] ring-1 ring-white/15">
         {src ? (
           <img
@@ -177,10 +179,10 @@ export function App() {
 
       {/* Centre: the disc, then what is playing */}
       <main className="flex h-full flex-col items-center justify-center gap-[5vh] px-6 pt-10">
-        <Disc videoId={playing?.videoId} thumb={playing?.thumb} />
+        <Disc videoId={playing?.videoId} thumb={playing?.thumb} paused={snap.paused} />
         <GlassCard live className="w-[min(640px,90vw)] px-7 py-5">
           <div key={playing?.key ?? playing?.videoId ?? 'none'} className="vis-rise">
-            <p className="text-[11px] font-semibold tracking-[0.2em] uppercase opacity-60">{playing ? 'Now playing' : 'Waiting'}</p>
+            <p className="text-[11px] font-semibold tracking-[0.2em] uppercase opacity-60">{snap.paused ? 'Paused' : playing ? 'Now playing' : 'Waiting'}</p>
             <p className="mt-1 truncate text-2xl leading-tight font-bold tracking-tight sm:text-3xl">{playing ? playing.title : 'Nothing playing'}</p>
             <p className="truncate text-sm font-medium opacity-60">{playing ? playing.channel : 'Request a song with the form'}</p>
             {playing?.by && (
@@ -191,9 +193,15 @@ export function App() {
         </GlassCard>
       </main>
 
-      {/* Bottom left: mute */}
+      {/* Bottom left: pause (everywhere), mute (this page) */}
       {snap.started && (
-        <div className="vis-rise absolute bottom-6 left-6 sm:bottom-8 sm:left-8">
+        <div className="vis-rise absolute bottom-6 left-6 flex gap-3 sm:bottom-8 sm:left-8">
+          <GlassButton
+            size="lg"
+            aria-label={snap.paused ? 'Play' : 'Pause'}
+            icon={<HugeiconsIcon icon={snap.paused ? PlayIcon : PauseIcon} />}
+            onClick={() => dj().setPaused(!snap.paused)}
+          />
           <GlassButton
             size="lg"
             aria-label={muted ? 'Unmute' : 'Mute'}

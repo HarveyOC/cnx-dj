@@ -49,6 +49,7 @@ Always say which of these an edit needs. The owner often wants full files as pla
 - Several player pages can be open. Started pages `poll()` every 5 s (`SESSIONS` script property); the oldest still checking in is the primary, reports what it plays to `NOW`, and the others follow it (same song and position). Skips from other pages/the monitor go through `skipNow` (`SKIP` script property, plus the sheet for requests).
 - Monitor (`?view=monitor`): skip, flag, remove, drag to reorder (`moveItem` swaps sheet rows so sheet order = queue order), search box, switch/add/remove bases.
 - Request time (`added`, HH:mm) is shown next to the requester.
+- Global pause (`setPaused`, `PAUSED` script property, `S.paused`): every page holds its song and videos are only cued; skips/removals wait. Play makes the primary restart the paused song from 0:00 under a new key (`restartCurrent`), so followers reload it.
 - Queue rows have ⚑ (flag + remove) and × (remove). Now Playing has a flag button for requests. Base playlists can be removed only from the monitor.
 - Accent colour `#25e2cc`.
 
