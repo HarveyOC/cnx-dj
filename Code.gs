@@ -46,6 +46,9 @@ const BLOCK = new Set(['sped', 'slowed', 'reverb', 'karaoke', 'cover', 'covers',
 
 const props = PropertiesService.getScriptProperties();
 
+// Player search box: one successful add per 2 minutes across all player pages (form requests have no cooldown).
+const ADD_COOLDOWN_MS = 2 * 60 * 1000;
+
 /* ------------------------------------------------------------------ */
 /* Setup: tabs, request form, default base videos and triggers.        */
 /* Safe to run again after updating the code.                          */
@@ -522,7 +525,8 @@ function getState() {
       id: r.id, kind: String(r.kind), title: String(r.title), channel: String(r.channel),
       thumb: String(r.thumb), position: +r.position || 0
     }));
-  return { queue, bases, activeId: bases.length ? bases[0].id : null, skip: JSON.parse(props.getProperty('SKIP') || 'null') };
+  return { queue, bases, activeId: bases.length ? bases[0].id : null, skip: JSON.parse(props.getProperty('SKIP') || 'null'),
+    cooldown: cooldownLeft_() };
 }
 
 function startItem(id) {
@@ -584,8 +588,29 @@ function searchSongs(q) {
   return findSongs_(q, 6, q, '', flaggedIds_());
 }
 
-/* Adds a song picked from the player's search; the search phrase is cached against the video. */
+/* Adds a song picked from the player's search; the search phrase is cached against the video.
+   Global cooldown: the add time is stored server-side (ADD_AT script property), so reloading the page doesn't reset it.
+   The slot is claimed under the lock so two pages can't add at once, and given back if the add fails. */
 function addSong(videoId, query) {
+  const claimed = withLock_(() => {
+    if (cooldownLeft_()) return false;
+    props.setProperty('ADD_AT', String(Date.now()));
+    return true;
+  });
+  if (!claimed) return { ok: false, reason: 'a song was added in the last 2 minutes', cooldown: cooldownLeft_() };
+  let out = { ok: false };
+  try { out = addSong_(videoId, query); }
+  finally { if (!out.ok) props.deleteProperty('ADD_AT'); }
+  out.cooldown = cooldownLeft_();
+  return out;
+}
+
+/* Milliseconds left before the player search box can add another song. */
+function cooldownLeft_() {
+  return Math.max(0, (+props.getProperty('ADD_AT') || 0) + ADD_COOLDOWN_MS - Date.now());
+}
+
+function addSong_(videoId, query) {
   if (flaggedIds_().has(String(videoId))) return { ok: false, reason: 'flagged as the wrong version' };
   const v = checkVideos_([String(videoId)], true)[0];
   if (!v) return { ok: false, reason: 'not an allowed music video' };

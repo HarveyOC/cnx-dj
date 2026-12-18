@@ -60,6 +60,7 @@ When you change the code later:
 
 - **Search:** each search fetches 50 results, for the same cost as 10, so there are more versions to choose from.
 - **Player search box:** results follow the same rules, most-viewed first.
+- **Search box cooldown:** after a song is added from the player's search box, nobody can add another from any player page for 2 minutes. Every page shows a countdown, and reloading doesn't reset it. Searching still works, and a failed add doesn't start the cooldown. Form requests have no cooldown.
 
 **Cache:** the Cache keeps one row per video.
 - **queries:** every search phrase that led to the video.

@@ -86,6 +86,7 @@
   #queue .item { border-bottom: 1px solid var(--line); border-radius: 0; }
   .empty { color: var(--muted); padding: 10px 0; }
   #msg { color: var(--accent2); min-height: 20px; font-size: 13px; }
+  #cooldown { color: var(--muted); font-size: 13px; margin: -4px 0 6px; }
 
   .overlay {
     position: fixed; inset: 0; background: rgba(8, 9, 12, .92); display: flex; flex-direction: column;
@@ -148,6 +149,7 @@
         <input id="songQ" placeholder="Search for a song to add…" autocomplete="off">
         <button>Search</button>
       </form>
+      <div id="cooldown" hidden></div>
       <div id="msg"></div>
       <ul id="songResults" class="results"></ul>
       <div class="head"><h2>Up next <span id="count"></span></h2></div>
@@ -176,6 +178,7 @@
   const tracks = {};       // playlistId -> [tracks]
   const done = new Set();  // queue ids finished/removed locally (until the sheet catches up)
   let seenSkip = null;     // last remote skip seen (skips for base playlist tracks)
+  let cooldownEnd = 0;     // local time when the search box can add again (from the server)
 
   /* ---------- helpers ---------- */
   function el(tag, cls, text) {
@@ -306,6 +309,7 @@
   /* ---------- data ---------- */
   async function refresh() {
     try { S = await api.getState(); } catch (e) { return; }
+    cooldownEnd = Date.now() + (S.cooldown || 0);
     // keep local base positions ahead of the sheet
     if (current && current.baseId) {
       const b = S.bases.find(x => x.id === current.baseId);
@@ -441,6 +445,7 @@
       add.onclick = async () => {
         add.disabled = true;
         const out = await api.addSong(r.videoId, q);
+        cooldownEnd = Date.now() + (out.cooldown || 0); showCooldown();
         msg(out.ok ? 'Added: ' + r.title : 'Not added — ' + out.reason);
         list.replaceChildren(); $('songQ').value = '';
         refresh();
@@ -449,9 +454,16 @@
     });
   };
 
+  function showCooldown() {
+    const left = Math.ceil((cooldownEnd - Date.now()) / 1000);
+    $('cooldown').hidden = left <= 0;
+    $('cooldown').textContent = left > 0 ? 'Next search-box request in ' + fmt(left) : '';
+  }
+
   /* ---------- boot ---------- */
   (async function init() {
     try { S = await api.getState(); } catch (e) {}
+    cooldownEnd = Date.now() + (S.cooldown || 0);
     seenSkip = S.skip ? S.skip.id : null;
     const b = activeBase();
     if (b && b.kind === 'playlist') {
@@ -462,6 +474,7 @@
     enableStart();
     setInterval(refresh, 5000);
     setInterval(progress, 1000);
+    setInterval(showCooldown, 1000);
   })();
 </script>
 <script src="https://www.youtube.com/iframe_api"></script>
