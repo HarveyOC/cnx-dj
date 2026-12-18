@@ -104,6 +104,9 @@
   #queue .item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 
   /* Player view: no skip, flag or adding base playlists (the monitor has them) */
+  body.monitor #pipBtn { display: none !important; }
+  /* Pop-out: a canvas streamed into this video, which goes picture-in-picture. Kept out of sight behind the page. */
+  #pipVideo { position: fixed; left: 0; bottom: 0; width: 64px; height: 36px; opacity: 0; pointer-events: none; z-index: -1; }
   body:not(.monitor) #skip, body:not(.monitor) #npFlag,
   body:not(.monitor) #baseSearchBtn, body:not(.monitor) #basePanel { display: none !important; }
 
@@ -168,6 +171,7 @@
       <div class="player"><div id="player"></div></div>
       <div class="controls">
         <button id="pause">⏸ Pause</button>
+        <button id="pipBtn" title="Open a small always-on-top window with what's playing and the queue">⧉ Pop-out</button>
         <button id="skip" class="primary">Skip ⏭</button>
         <span id="mode"></span>
       </div>
@@ -184,6 +188,7 @@
   </main>
 
   <div id="toasts"></div>
+  <video id="pipVideo" muted playsinline></video>
 
   <div id="start" class="overlay">
     <div class="brand">CNX<span>DJ</span></div>
@@ -269,6 +274,9 @@
       const first = items[0];
       notify(items.length > 1 ? items.length + ' songs added to the queue' : 'Added to the queue: ' + first.title,
         'Requested by ' + who(first), first.thumb);
+      if (pipOpen()) pipNotices.push(items.length > 1
+        ? { title: items.length + ' songs', sub: '', by: 'Requested by ' + who(first) }
+        : { title: first.title, sub: first.channel, by: 'Requested by ' + who(first) });
     });
   }
 
@@ -288,6 +296,121 @@
     $('toasts').prepend(t);
     setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 400); }, 6000);
   }
+
+  /* ---------- pop-out (player view): picture-in-picture of a canvas ---------- */
+  // Browsers only allow picture-in-picture of a video inside Apps Script's frame, so the pop-out is drawn on a
+  // canvas and streamed into a hidden video. It's redrawn twice a second while open.
+  const PIP_W = 960, PIP_H = 540, NOTICE_MS = 6000;
+  const pipCanvas = document.createElement('canvas');
+  pipCanvas.width = PIP_W; pipCanvas.height = PIP_H;
+  const pipVideo = $('pipVideo');
+  const pipNotices = []; // songs added, shown one at a time over the whole pop-out
+  let notice = null, noticeAt = 0, pipTimer = null;
+
+  function pipOpen() { return document.pictureInPictureElement === pipVideo; }
+
+  /* Lines of text no wider than max, at most n lines (the last one ends in … if cut). */
+  function wrap(ctx, text, max, n) {
+    const words = String(text || '').split(/\s+/), lines = [];
+    let line = '';
+    for (let i = 0; i < words.length; i++) {
+      const next = line ? line + ' ' + words[i] : words[i];
+      if (ctx.measureText(next).width <= max || !line) { line = next; continue; }
+      lines.push(line); line = words[i];
+      if (lines.length === n) { line = ''; lines[n - 1] += ' …'; break; }
+    }
+    if (line) lines.push(line);
+    return lines.slice(0, n).map(l => {
+      while (ctx.measureText(l).width > max && l.length > 2) l = l.slice(0, -2) + '…';
+      return l;
+    });
+  }
+
+  function drawPip() {
+    const ctx = pipCanvas.getContext('2d');
+    const font = (w, px) => w + ' ' + px + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    const accent = '#25e2cc';
+    if (!notice && pipNotices.length) { notice = pipNotices.shift(); noticeAt = Date.now(); }
+    if (notice && Date.now() - noticeAt > NOTICE_MS) { notice = pipNotices.shift() || null; noticeAt = Date.now(); }
+
+    if (notice) { // new song: covers the whole pop-out
+      ctx.fillStyle = accent; ctx.fillRect(0, 0, PIP_W, PIP_H);
+      ctx.fillStyle = '#06201d';
+      ctx.font = font(800, 30); ctx.fillText('ADDED TO THE QUEUE', 56, 96);
+      ctx.font = font(900, 76);
+      const lines = wrap(ctx, notice.title, PIP_W - 112, 3);
+      lines.forEach((l, i) => ctx.fillText(l, 56, 196 + i * 84));
+      let y = 196 + lines.length * 84 + 10;
+      if (notice.sub) { ctx.font = font(600, 34); ctx.fillText(wrap(ctx, notice.sub, PIP_W - 112, 1)[0], 56, y); y += 52; }
+      ctx.font = font(800, 38); ctx.fillText(wrap(ctx, notice.by, PIP_W - 112, 1)[0], 56, y);
+      const left = 1 - (Date.now() - noticeAt) / NOTICE_MS; // time left, as a bar along the bottom
+      ctx.fillStyle = 'rgba(6,32,29,.35)'; ctx.fillRect(0, PIP_H - 12, PIP_W * Math.max(0, left), 12);
+      return;
+    }
+
+    const g = ctx.createLinearGradient(0, 0, PIP_W, PIP_H);
+    g.addColorStop(0, '#0b1f1d'); g.addColorStop(0.55, '#111319'); g.addColorStop(1, '#0c0d11');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, PIP_W, PIP_H);
+
+    // Top: brand, and the queue's size and length.
+    const q = upcoming().filter(i => !(mode === 'request' && current && i.id === current.id));
+    const total = q.reduce((sum, it) => sum + (it.seconds || 0), 0);
+    ctx.font = font(900, 34); ctx.fillStyle = '#fff'; ctx.fillText('CNX', 48, 72);
+    const cnx = ctx.measureText('CNX ').width;
+    ctx.fillStyle = accent; ctx.fillText('DJ', 48 + cnx, 72);
+    ctx.textAlign = 'right';
+    ctx.font = font(800, 34); ctx.fillStyle = '#fff';
+    ctx.fillText(q.length + (q.length === 1 ? ' song' : ' songs') + ' · ' + fmt(total), PIP_W - 48, 72);
+    ctx.textAlign = 'left';
+
+    // Middle: what's playing, who asked and when.
+    ctx.font = font(800, 22); ctx.fillStyle = accent;
+    ctx.fillText(S.paused ? 'PAUSED' : current ? 'NOW PLAYING' : 'NOTHING PLAYING', 48, 140);
+    ctx.font = font(900, 58); ctx.fillStyle = '#fff';
+    const lines = current ? wrap(ctx, current.title, PIP_W - 96, 2) : [];
+    lines.forEach((l, i) => ctx.fillText(l, 48, 206 + i * 64));
+    let y = 206 + Math.max(1, lines.length) * 64 - 8;
+    if (current && current.by) {
+      ctx.font = font(700, 30); ctx.fillStyle = current.requested ? accent : '#9298a8';
+      ctx.fillText(wrap(ctx, current.by, PIP_W - 96, 1)[0], 48, y + 22);
+    }
+
+    // Bottom: the next two.
+    ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(48, 352, PIP_W - 96, 2);
+    ctx.font = font(800, 20); ctx.fillStyle = '#9298a8'; ctx.fillText('UP NEXT', 48, 392);
+    if (!q.length) { ctx.font = font(600, 28); ctx.fillText('Queue empty', 48, 440); }
+    q.slice(0, 2).forEach((it, i) => {
+      const top = 436 + i * 58;
+      ctx.font = font(800, 28); ctx.fillStyle = '#9298a8'; ctx.fillText(String(i + 1), 48, top);
+      ctx.font = font(700, 30); ctx.fillStyle = '#fff';
+      const meta = who(it) + ' · ' + fmt(it.seconds);
+      ctx.save(); ctx.font = font(600, 24); const mw = ctx.measureText(meta).width; ctx.restore();
+      ctx.fillText(wrap(ctx, it.title, PIP_W - 96 - 40 - mw - 24, 1)[0], 88, top);
+      ctx.textAlign = 'right'; ctx.font = font(600, 24); ctx.fillStyle = '#9298a8';
+      ctx.fillText(meta, PIP_W - 48, top); ctx.textAlign = 'left';
+    });
+  }
+
+  if (!MONITOR) {
+    drawPip();
+    try { pipVideo.srcObject = pipCanvas.captureStream(); pipVideo.play().catch(() => {}); } catch (e) {}
+    pipVideo.addEventListener('enterpictureinpicture', () => {
+      clearInterval(pipTimer); pipTimer = setInterval(drawPip, 500); $('pipBtn').textContent = '⧉ Close pop-out';
+    });
+    pipVideo.addEventListener('leavepictureinpicture', () => {
+      clearInterval(pipTimer); pipTimer = null; $('pipBtn').textContent = '⧉ Pop-out';
+    });
+  }
+
+  $('pipBtn').onclick = async () => {
+    try {
+      if (pipOpen()) { await document.exitPictureInPicture(); return; }
+      if (!document.pictureInPictureEnabled || !pipVideo.requestPictureInPicture) throw new Error('this browser has no picture-in-picture');
+      drawPip();
+      if (pipVideo.paused) await pipVideo.play();
+      await pipVideo.requestPictureInPicture();
+    } catch (e) { msg('Pop-out not available: ' + (e && e.message ? e.message : e)); }
+  };
 
   /* ---------- rendering ---------- */
   function render() {
