@@ -40,7 +40,7 @@ When you change the code later:
 **Every video** must be 1:40–15:00 long, embeddable, not live, and not a Short.
 
 - **Video links:** any category and any version are accepted.
-- **Playlist links:** the first 15 playable videos are added, all together at the end of the queue. Videos that break the rules above, and songs already queued, are skipped. This includes links like `watch?v=…&list=…`.
+- **Playlist links:** the playlist goes into the background list (**Playlists** tab) instead of the queue, with its first 35 playable videos. Videos that break the rules above are skipped. It becomes the active background at once, after the current background-playlist track (a live stream or base video switches straight away). It still only plays when the request queue is empty. It leaves the list once its last track has played, or 4 hours after the request, whichever comes first. Sending the same playlist again starts it over. Each of its tracks is logged in the day's Play history under the requester's name. This includes links like `watch?v=…&list=…`. Live streams and playlists added by hand on the monitor are never removed automatically.
 - **Other sites' links** are rejected.
 
 **Text requests** look for a match in this order, and the first one found is used:
@@ -109,6 +109,9 @@ YouTube's API policy says stored details like video titles and channel names mus
 - **Adding more:** use **Search** on the left of the monitor page to add playlists or live streams. On the player page you can only click a base to switch to it.
 - **Removing:** use **×** next to it on the monitor page (click twice to confirm), or delete the row in the **Playlists** tab. The player page has no remove button.
 
+## Daily log
+Each night's tab (e.g. **Tue 08 Dec**) has the day's **Requests** and its **Play history**. Play history has one row per song, with **Length**, **Requested by**, **Status** (Played, Skipped, Not played, Removed, Removed (wrong version)) and **Removed at**, the time someone removed the song with × or ⚑. Songs from a playlist sent with the form get a row each.
+
 ## Queue controls
 Each song in **Up next** shows who requested it and when (e.g. `Harvey · 14:32`). On the monitor page each song has two buttons:
 - **×** removes the song from the queue.
@@ -140,7 +143,7 @@ Add `?view=monitor` to the web app URL (e.g. `https://script.google.com/macros/s
 Add `?view=visualiser` to the web app URL (e.g. `https://script.google.com/macros/s/…/exec?view=visualiser`). It's a full-screen display for a TV or projector:
 - **Now playing:** the thumbnail in the middle of a spinning ring, the title, the channel, who requested it and when, and how far in it is.
 - **Queue length:** how many songs are up next, and how long they last.
-- **Pop-ups:** each song that joins the queue (from the form, a search box or a playlist link) shows a pop-up with its title and requester. A playlist link shows one pop-up for all of its songs.
+- **Pop-ups:** each song that joins the queue (from the form or a search box) shows a pop-up with its title and requester.
 - **Pause:** the pause button next to the mute button pauses every page (see Pause above), and the ring stops spinning.
 - **Sound:** it's a player page. Click **Start** once to start it, and it then plays like any other player page. It follows the primary, or becomes the primary if it's the oldest open page. The **speaker button** at the bottom left mutes it.
 - **Video:** the YouTube video plays in a small window in the bottom-right corner. YouTube's rules say the player must stay visible while it plays.

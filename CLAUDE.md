@@ -20,7 +20,7 @@ Always say which of these an edit needs. The owner often wants full files as pla
 
 ## Sheet tabs (column order matters — columns are added only at the end)
 - **Requests**: form responses + `Result`, `Matched video`. Headers may keep old question wording ("Song (artist and title)").
-- **Queue**: today's queue (`status`: queued, playing, played, skipped, removed, flagged) + `link`.
+- **Queue**: today's queue (`status`: queued, playing, played, skipped, removed, flagged) + `link`, `removedAt` (× / ⚑ time). Also logs form-playlist tracks as played/skipped rows.
 - **Playlists**: base playlists/videos/live streams (`kind`: playlist, video, live). Sorted by `lastPlayed` desc; never-played keep sheet order.
 - **Cache**: one row per video; `queries` = normalised search phrases joined by ` | `; `plays`, `hits`, `link`, `flagged`.
 - **Library**: music videos pulled from **Sources** (channel `@handle` / `/channel/` links or playlist links), newest 500 per source.
@@ -30,7 +30,7 @@ Always say which of these an edit needs. The owner often wants full files as pla
 - Requests: videos 1:40–15:00, embeddable, not live, not Shorts (vertical player via `player` part with `maxWidth`, or `#shorts`; `/shorts/` links rejected). Region GB.
 - Typed requests: Music category only. Order: Cache → Library → YouTube search (`type: video`, 50 results). Most-viewed matching result wins.
 - Blocked versions unless the request contains the word: sped up, slowed, reverb, karaoke, cover(s), acoustic, instrumental, remix, nightcore, 8D.
-- Links (video or playlist) are added without search, any category; playlists add the first 15 playable videos together at the end of the queue.
+- Links (video or playlist) are added without search, any category. A playlist link becomes a background playlist (Playlists id `form-<playlistId>`, plus `requester`, `added`, `tracks` JSON) of its first 35 playable videos and the active base. It waits for the current playlist track and plays only when the queue is empty. It's removed after its last track (client `removeBase`) or 4 h after the request (`expireFormBases_` in `poll`/`dailyClear`; `getState` hides it). Its tracks are logged to Queue as played/skipped rows (`logBasePlay`) so they appear in Play history. Manual bases and live streams never expire.
 - No duplicate videos in the active queue.
 - Flagged videos (non-empty `flagged` in Cache) never play: blocked from typed requests, links, playlists, player search, base playlist tracks and `enqueue_`. Unflag by clearing the cell.
 - Form trigger can fire twice or with empty values: `onRequest` reads answers from the sheet row and claims the row ("Processing…") so it is handled once.

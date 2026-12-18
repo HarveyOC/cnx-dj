@@ -21,6 +21,7 @@
   let isPrimary = false;
   let got = 0;             // local time S was received (to move S.now.elapsed forward)
   let busy = false, again = false;
+  const finished = new Set(); // form playlists (id:added) that played to the end here, until the sheet catches up
   let pausedHere = false;  // primary: this page saw the global pause (so it restarts the song when play is pressed)
 
   /* ---------- helpers ---------- */
@@ -93,10 +94,18 @@
       try { t = tracks[b.id] = await api.getPlaylistTracks(b.id); }
       catch (e) { msg('Could not load playlist'); stopIdle(); return; }
     }
+    if (b.form && (b.position || 0) >= t.length) {
+      // A playlist requested with the form has played to the end: it leaves the list.
+      finished.add(b.id + ':' + b.added);
+      api.removeBase(b.id).catch(() => {});
+      dropFinished();
+      return playBase();
+    }
     if (!t.length) { msg('Playlist is empty'); stopIdle(); return; }
     const i = (b.position || 0) % t.length;
     mode = 'base';
-    current = Object.assign({}, t[i], { key: newKey('b'), baseId: b.id, index: i, by: 'From ' + b.title });
+    current = Object.assign({}, t[i], { key: newKey('b'), baseId: b.id, index: i, form: !!b.form, requested: !!b.form,
+      by: b.form ? 'Requested by ' + b.requester + ' · ' + b.title : 'From ' + b.title });
     load(t[i].videoId);
     render();
     refresh();
@@ -126,6 +135,12 @@
     const st = player.getPlayerState();
     if (n.mode !== 'live' && n.playing && st === YT.PlayerState.PLAYING &&
         Math.abs((player.getCurrentTime() || 0) - pos) > 4) player.seekTo(pos, true);
+  }
+
+  function dropFinished() {
+    if (!finished.size) return;
+    S.bases = S.bases.filter(b => !finished.has(b.id + ':' + b.added));
+    if (!S.bases.some(b => b.id === S.activeId)) S.activeId = S.bases.length ? S.bases[0].id : null;
   }
 
   /* Loads a video; while everything is paused it is only cued, so it waits for play. */
@@ -177,6 +192,8 @@
     } else if (mode === 'base' && current) {
       const b = S.bases.find(x => x.id === current.baseId);
       if (b) { b.position = current.index + 1; api.saveBasePosition(b.id, b.position).catch(() => {}); }
+      // Form playlist tracks go into the day's Play history.
+      if ((b && b.form) || current.form) api.logBasePlay(current.baseId, current.videoId, status).catch(() => {});
     }
     playNext();
   }
@@ -189,6 +206,7 @@
       try { S = started ? await api.poll(sid, isPrimary ? report() : null) : await api.getState(); }
       catch (e) { return; }
       got = Date.now();
+      dropFinished();
       cooldownEnd = Date.now() + (S.cooldown || 0);
       if (MONITOR) showNow();
       else if (started) {
@@ -232,8 +250,11 @@
       return playNext();
     }
     if (mode === 'idle' && activeBase()) return playBase();
-    // A different base was chosen (or this one removed) on another page or the monitor.
-    if (['base', 'live', 'single'].includes(mode) && current && current.baseId !== S.activeId) return playBase();
+    // A different base was chosen (or this one removed) on another page or the monitor. A playlist requested
+    // with the form waits for the current playlist track to finish.
+    const active = activeBase();
+    if (['base', 'live', 'single'].includes(mode) && current && current.baseId !== S.activeId &&
+        !(mode === 'base' && active && active.form && S.bases.some(x => x.id === current.baseId))) return playBase();
     if (!wasPrimary) refresh(); // report straight away
   }
 

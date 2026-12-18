@@ -5,7 +5,9 @@
 
 const MAX_SECONDS = 15 * 60;          // 15-minute cap per video
 const MIN_SECONDS = 100;              // 1:40 minimum per video
-const MAX_PLAYLIST_ADD = 15;          // max videos queued from one playlist link
+const FORM_PLAYLIST_MAX = 35;         // max videos kept from a playlist link sent with the form
+const FORM_PLAYLIST_MS = 4 * 3600 * 1000; // form playlists leave the background list 4 hours after the request
+const FORM_PREFIX = 'form-';          // Playlists id prefix for playlists requested with the form
 const REGION = 'GB';                  // only return videos playable in the UK
 const MUSIC = '10';                   // YouTube "Music" category
 const DAY = 864e5;
@@ -26,8 +28,9 @@ const SEED_BASES = ['3MOrgUjiigE', 'm2BnK_hf2qg', 'Nt27aBceerl', 'VbTYnJshTas', 
 const QUEUE = 'Queue', BASES = 'Playlists', REQUESTS = 'Requests';
 const CACHE = 'Cache', LIBRARY = 'Library', SOURCES = 'Sources';
 const HEADERS = {
-  Queue: ['id', 'videoId', 'title', 'channel', 'seconds', 'thumb', 'requester', 'added', 'status', 'link'],
-  Playlists: ['id', 'kind', 'title', 'channel', 'thumb', 'lastPlayed', 'position'],
+  Queue: ['id', 'videoId', 'title', 'channel', 'seconds', 'thumb', 'requester', 'added', 'status', 'link', 'removedAt'],
+  // Form playlists also have requester, added (ms) and tracks (JSON of the videos kept).
+  Playlists: ['id', 'kind', 'title', 'channel', 'thumb', 'lastPlayed', 'position', 'requester', 'added', 'tracks'],
   // One row per video. "queries" holds every search phrase that led to it; "plays" counts full plays.
   Cache: ['videoId', 'queries', 'title', 'channel', 'categoryId', 'seconds', 'thumb', 'views', 'plays', 'hits', 'lastUsed', 'checked', 'link', 'flagged'],
   Library: ['videoId', 'title', 'channel', 'channelId', 'seconds', 'thumb', 'views', 'source', 'checked', 'link', 'flagged'],
@@ -189,7 +192,7 @@ function handleRequest_(text, artist, name) {
 
   // Playlist links (including watch?v=…&list=…). "RD…" auto-mixes can't be read by the API.
   if (link.playlistId && !/^RD/.test(link.playlistId)) {
-    try { return queuePlaylist_(link.playlistId, name); }
+    try { return addFormPlaylist_(link.playlistId, name); }
     catch (err) { if (!link.videoId) return { result: 'Rejected: playlist not found or private', title: '' }; }
   }
   if (!link.videoId) return { result: 'Rejected: this kind of playlist can\'t be read', title: '' };
@@ -227,9 +230,10 @@ function queueLink_(videoId, name) {
   return { result: r.added ? 'Queued (' + from + ')' : 'Rejected: already in the queue', title: v.title };
 }
 
-/* Playlist link: first 15 playable videos; too short/long, live and Shorts removed. */
-function queuePlaylist_(playlistId, name) {
-  const inQueue = new Set(activeQueue_().map(r => r.videoId));
+/* Playlist link: the first 35 playable videos (usual rules) become a background playlist and the active one.
+   It plays when the request queue is empty, and is removed once its last track has played or 4 hours after
+   the request. Asking for the same playlist again starts it over. */
+function addFormPlaylist_(playlistId, name) {
   const flagged = flaggedIds_();
   const picked = [];
   let token, pages = 0, skipped = 0;
@@ -239,20 +243,69 @@ function queuePlaylist_(playlistId, name) {
     const ok = {};
     checkVideos_(ids, false).forEach(v => { ok[v.videoId] = v; });
     for (const id of ids) {
-      if (picked.length >= MAX_PLAYLIST_ADD) break;
-      if (!ok[id] || inQueue.has(id) || flagged.has(id) || picked.some(p => p.videoId === id)) { skipped++; continue; }
+      if (picked.length >= FORM_PLAYLIST_MAX) break;
+      if (!ok[id] || flagged.has(id) || picked.some(p => p.videoId === id)) { skipped++; continue; }
       picked.push(ok[id]);
     }
     token = res.nextPageToken;
     pages++;
-  } while (token && picked.length < MAX_PLAYLIST_ADD && pages < 4);
-
+  } while (token && picked.length < FORM_PLAYLIST_MAX && pages < 4);
   if (!picked.length) return { result: 'Rejected: no playable 1:40–15:00 videos in playlist', title: '' };
-  const r = enqueue_(picked, name);
-  return {
-    result: 'Queued ' + r.added + ' from playlist' + (skipped ? ' (' + skipped + ' skipped)' : ''),
-    title: picked.slice(0, 3).map(v => v.title).join(' / ') + (picked.length > 3 ? ' …' : '')
+
+  const info = (YouTube.Playlists.list('snippet', { id: playlistId }).items || [])[0];
+  const title = info ? info.snippet.title : 'Requested playlist';
+  const row = {
+    id: FORM_PREFIX + playlistId, kind: 'playlist', title, channel: info ? info.snippet.channelTitle : '',
+    thumb: info ? thumb_(info.snippet) : picked[0].thumb, lastPlayed: Date.now(), position: 0,
+    requester: name, added: Date.now(),
+    tracks: JSON.stringify(picked.map(v => ({ videoId: v.videoId, title: v.title, channel: v.channel, thumb: v.thumb, seconds: v.seconds })))
   };
+  withLock_(() => {
+    const sh = sheet_(BASES);
+    const r = rows_(BASES).find(x => x.id === row.id);
+    const values = toRow_(BASES, row);
+    if (r) sh.getRange(r._row, 1, 1, values.length).setValues([values]);
+    else sh.getRange(sh.getLastRow() + 1, 1, 1, values.length).setValues([values]);
+  });
+  return {
+    result: 'Added to background: ' + picked.length + ' songs' + (skipped ? ' (' + skipped + ' skipped)' : ''),
+    title
+  };
+}
+
+const isFormBase_ = r => String(r.id).indexOf(FORM_PREFIX) === 0 && !!r.tracks;
+const formTracks_ = r => { try { return JSON.parse(r.tracks); } catch (e) { return []; } };
+
+const formExpired_ = r => isFormBase_(r) && Date.now() - (+r.added || 0) > FORM_PLAYLIST_MS;
+
+/* Deletes form playlists 4 hours after they were requested (getState already hides them). */
+function expireFormBases_() {
+  const old = rows_(BASES).filter(formExpired_);
+  if (!old.length) return;
+  withLock_(() => {
+    const sh = sheet_(BASES);
+    rows_(BASES).filter(r => old.some(o => o.id === r.id)).sort((a, b) => b._row - a._row).forEach(r => {
+      if (sh.getMaxRows() - sh.getFrozenRows() > 1) sh.deleteRow(r._row);
+      else sh.getRange(r._row, 1, 1, HEADERS[BASES].length).clearContent();
+    });
+  });
+}
+
+/* Primary player: a track from a form playlist finished; it's logged in Queue (so it shows in the day's
+   Play history) under the person who requested the playlist. */
+function logBasePlay(baseId, videoId, status) {
+  const base = rows_(BASES).find(r => r.id === String(baseId));
+  if (!base || !isFormBase_(base)) return;
+  const v = formTracks_(base).find(t => t.videoId === String(videoId));
+  if (!v) return;
+  withLock_(() => {
+    const sh = sheet_(QUEUE);
+    const row = toRow_(QUEUE, { id: Utilities.getUuid(), videoId: v.videoId, title: v.title, channel: v.channel,
+      seconds: v.seconds, thumb: v.thumb, requester: String(base.requester), added: new Date(+base.added || Date.now()),
+      status: status === 'skipped' ? 'skipped' : 'played' });
+    sh.getRange(sh.getLastRow() + 1, 1, 1, row.length).setValues([row]);
+  });
+  if (status !== 'skipped') countPlay_(v);
 }
 
 /* Text request: cache → library → YouTube search (Music category only). */
@@ -323,7 +376,7 @@ function dailyClear() {
   const id = props.getProperty('FORM_ID');
   if (id) FormApp.openById(id).deleteAllResponses();
 
-  [refreshCache_, refreshBases_, () => updateLibrary(3.5 * 60 * 1000)].forEach(fn => {
+  [expireFormBases_, refreshCache_, refreshBases_, () => updateLibrary(3.5 * 60 * 1000)].forEach(fn => {
     try { fn(); } catch (err) { console.error(err); }
   });
 }
@@ -359,13 +412,13 @@ function archiveDay_() {
   const labels = { played: 'Played', playing: 'Played', skipped: 'Skipped', queued: 'Not played',
     removed: 'Removed', flagged: 'Removed (wrong version)' };
   title('Play history');
-  block([['Added', 'Title', 'Channel', 'Length', 'Requested by', 'Status']].concat(plays.map(r => [
+  block([['Added', 'Title', 'Channel', 'Length', 'Requested by', 'Status', 'Removed at']].concat(plays.map(r => [
     r.added, String(r.title), String(r.channel),
     "'" + Math.floor(r.seconds / 60) + ':' + String(r.seconds % 60).padStart(2, '0'),
-    String(r.requester), labels[r.status] || String(r.status)
+    String(r.requester), labels[r.status] || String(r.status), r.removedAt || ''
   ])), 'Nothing played');
 
-  sh.autoResizeColumns(1, 6);
+  sh.autoResizeColumns(1, 7);
 }
 
 /* ------------------------------------------------------------------ */
@@ -396,7 +449,7 @@ function refreshBases_() {
     info[i.id] = { title: i.snippet.title, channel: i.snippet.channelTitle, thumb: thumb_(i.snippet) };
   });
   const vids = rows.filter(r => r.kind !== 'playlist').map(r => r.id);
-  const lists = rows.filter(r => r.kind === 'playlist').map(r => r.id);
+  const lists = rows.filter(r => r.kind === 'playlist' && !isFormBase_(r)).map(r => r.id);
   for (let i = 0; i < vids.length; i += 50) fill(YouTube.Videos.list('snippet', { id: vids.slice(i, i + 50).join(',') }).items);
   for (let i = 0; i < lists.length; i += 50) fill(YouTube.Playlists.list('snippet', { id: lists.slice(i, i + 50).join(',') }).items);
   rows.forEach(r => { if (info[r.id]) Object.assign(r, info[r.id]); });
@@ -539,11 +592,12 @@ function getState() {
       time: r.added instanceof Date ? Utilities.formatDate(r.added, tz, 'HH:mm') : ''
     }));
   // Most recently played first; never-played ones keep their sheet order.
-  const bases = rows_(BASES)
+  const bases = rows_(BASES).filter(r => !formExpired_(r))
     .sort((a, b) => (+b.lastPlayed || 0) - (+a.lastPlayed || 0))
     .map(r => ({
       id: r.id, kind: String(r.kind), title: String(r.title), channel: String(r.channel),
-      thumb: String(r.thumb), position: +r.position || 0
+      thumb: String(r.thumb), position: +r.position || 0,
+      form: isFormBase_(r), requester: isFormBase_(r) ? String(r.requester) : '', added: +r.added || 0
     }));
   // What the primary player is playing, with its position now (only while a player page is checking in).
   const now = liveSessions_().length ? JSON.parse(props.getProperty('NOW') || 'null') : null;
@@ -559,6 +613,7 @@ function getState() {
    plays and reports it here, and every other player page follows it. */
 function poll(sid, report) {
   sid = String(sid).slice(0, 64);
+  expireFormBases_();
   const primary = withLock_(() => {
     const t = Date.now();
     const sessions = {};
@@ -657,6 +712,7 @@ function setQueueStatus_(id, status) {
     const r = rows_(QUEUE).find(x => x.id === id);
     if (!r || (r.status !== 'queued' && r.status !== 'playing')) return null;
     sheet_(QUEUE).getRange(r._row, col_(QUEUE, 'status')).setValue(status);
+    sheet_(QUEUE).getRange(r._row, col_(QUEUE, 'removedAt')).setValue(new Date()); // manual removal (× or ⚑)
     return r;
   });
 }
@@ -767,6 +823,8 @@ function saveBasePosition(id, position) {
 
 function getPlaylistTracks(playlistId) {
   const flagged = flaggedIds_();
+  const form = rows_(BASES).find(r => r.id === String(playlistId) && isFormBase_(r));
+  if (form) return formTracks_(form).filter(t => !flagged.has(t.videoId)); // the videos kept at request time
   const out = [];
   let token;
   do {
