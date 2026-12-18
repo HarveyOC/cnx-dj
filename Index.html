@@ -103,6 +103,25 @@
   #queue .item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
   #queue .item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
 
+  /* Player view: no skip, flag or adding base playlists (the monitor has them) */
+  body:not(.monitor) #skip, body:not(.monitor) #npFlag,
+  body:not(.monitor) #baseSearchBtn, body:not(.monitor) #basePanel { display: none !important; }
+
+  /* Player view: pop-ups for songs added to the queue (when browser notifications aren't allowed) */
+  #toasts { position: fixed; top: 16px; right: 16px; z-index: 20; display: flex; flex-direction: column; gap: 8px; width: 320px; }
+  .toast {
+    display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 10px;
+    background: var(--panel2); border: 1px solid var(--accent); box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+    animation: toastIn .35s ease both;
+  }
+  .toast.out { animation: toastOut .4s ease forwards; }
+  .toast img { width: 64px; height: 36px; object-fit: cover; border-radius: 4px; flex: none; }
+  .toast .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .toast .s { color: var(--accent); font-size: 12px; }
+  .toast > div { min-width: 0; }
+  @keyframes toastIn { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+  @keyframes toastOut { to { opacity: 0; transform: translateX(24px); } }
+
   @media (max-width: 800px) {
     main { grid-template-columns: 1fr; overflow-y: auto; }
     aside, section { overflow: visible; }
@@ -164,6 +183,8 @@
     </section>
   </main>
 
+  <div id="toasts"></div>
+
   <div id="start" class="overlay">
     <div class="brand">CNX<span>DJ</span></div>
     <button id="startBtn" class="primary" disabled>Loading…</button>
@@ -208,6 +229,13 @@
   $('startBtn').onclick = () => {
     $('start').hidden = true;
     startPlayback(); // inside the click so audio is allowed
+    // Ask for browser notifications. Browsers usually refuse inside Apps Script's frame; pop-ups are shown then.
+    try {
+      if ('Notification' in window && Notification.permission === 'default') {
+        const asked = Notification.requestPermission();
+        if (asked && asked.catch) asked.catch(() => {});
+      }
+    } catch (e) {}
   };
 
   $('skip').onclick = () => {
@@ -227,8 +255,43 @@
     api.flagPlaying(current.id).then(() => msg('Flagged as the wrong version — it won\'t be picked again.')).catch(() => {});
   };
 
+  /* ---------- song added (player view only) ---------- */
+  let known = null; // queue ids already seen
+
+  function checkArrivals() {
+    if (MONITOR || !loaded) return;
+    if (!known) { known = new Set(S.queue.map(i => i.id)); return; } // already queued when the page opened
+    const fresh = S.queue.filter(i => !known.has(i.id));
+    fresh.forEach(i => known.add(i.id));
+    const byRequester = new Map(); // a playlist link's songs come as one
+    fresh.forEach(i => byRequester.set(i.requester, (byRequester.get(i.requester) || []).concat(i)));
+    byRequester.forEach((items, requester) => {
+      const first = items[0];
+      notify(items.length > 1 ? items.length + ' songs added to the queue' : 'Added to the queue: ' + first.title,
+        'Requested by ' + who(first), first.thumb);
+    });
+  }
+
+  /* A browser notification if allowed, otherwise a pop-up on the page. */
+  function notify(title, body, thumb) {
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification(title, { body, icon: thumb || undefined });
+        return;
+      }
+    } catch (e) {}
+    const t = el('div', 'toast');
+    if (thumb) { const img = el('img'); img.src = thumb; img.alt = ''; t.append(img); }
+    const text = el('div');
+    text.append(el('div', 't', title), el('div', 's', body));
+    t.append(text);
+    $('toasts').prepend(t);
+    setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 400); }, 6000);
+  }
+
   /* ---------- rendering ---------- */
   function render() {
+    checkArrivals();
     $('npTitle').textContent = current ? current.title : 'Nothing playing';
     $('npSub').textContent = current
       ? current.channel
@@ -256,11 +319,13 @@
     if (!q.length) ql.append(el('li', 'empty', activeBase() ? 'Queue empty — base playlist will keep playing.' : 'Queue empty.'));
     q.forEach((it, n) => {
       const actions = el('span');
-      const flag = el('button', 'flag', '⚑'); flag.title = 'Wrong version: flag it and remove from the queue';
-      flag.onclick = () => queueAction(it, 'flagItem', 'Flagged and removed: ' + it.title);
-      const x = el('button', 'x', '×'); x.title = 'Remove from the queue';
-      x.onclick = () => queueAction(it, 'removeItem', 'Removed: ' + it.title);
-      actions.append(flag, x);
+      if (MONITOR) { // the player view can't flag or remove
+        const flag = el('button', 'flag', '⚑'); flag.title = 'Wrong version: flag it and remove from the queue';
+        flag.onclick = () => queueAction(it, 'flagItem', 'Flagged and removed: ' + it.title);
+        const x = el('button', 'x', '×'); x.title = 'Remove from the queue';
+        x.onclick = () => queueAction(it, 'removeItem', 'Removed: ' + it.title);
+        actions.append(flag, x);
+      }
       const li = itemRow(it.thumb, it.title, it.channel + ' · ' + fmt(it.seconds) + ' · ' + who(it),
         { before: el('span', 'qnum', n + 1), after: actions });
       if (MONITOR) dragRow(li, it, q[n + 1]);

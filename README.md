@@ -106,15 +106,19 @@ YouTube's API policy says stored details like video titles and channel names mus
 - **Playback:** a base video loops. A request interrupts it, and it resumes from the same point afterwards.
   - A base playlist lets its current track finish before a request plays.
   - A live stream is interrupted straight away.
-- **Adding more:** use **Search** on the left of the player to add playlists or live streams.
+- **Adding more:** use **Search** on the left of the monitor page to add playlists or live streams. On the player page you can only click a base to switch to it.
 - **Removing:** use **×** next to it on the monitor page (click twice to confirm), or delete the row in the **Playlists** tab. The player page has no remove button.
 
 ## Queue controls
-Each song in **Up next** shows who requested it and when (e.g. `Harvey · 14:32`), and has two buttons:
+Each song in **Up next** shows who requested it and when (e.g. `Harvey · 14:32`). On the monitor page each song has two buttons:
 - **×** removes the song from the queue.
 - **⚑** flags the song as the wrong version and removes it from the queue.
 
-While a request is playing, **⚑ Wrong version** in Now Playing flags the song without skipping it.
+On the monitor, while a request is playing, **⚑ Wrong version** in Now Playing flags the song without skipping it.
+
+**Player page controls:** the player page has the search box, **Pause/Play** and the base list (click to switch). Skipping, flagging, removing songs and adding bases are on the monitor only. The visualiser has no skip and no base list.
+
+**Song added:** the player page announces every song that joins the queue, with its title and who requested it. When you click Start it asks for browser notifications. Browsers usually block these inside Apps Script's page, so a pop-up at the top right of the page is shown instead.
 
 **Pause:** **⏸ Pause** on the player, the monitor or the visualiser pauses the song on every page and shows **Paused**. The button then says **▶ Play**. Pressing it plays the paused song again from 0:00. While paused, nothing new starts: a skip moves on to the next song, but that song waits for Play. The pause stays on through page reloads until someone presses Play.
 

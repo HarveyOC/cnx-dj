@@ -50,7 +50,9 @@ Always say which of these an edit needs. The owner often wants full files as pla
 - Monitor (`?view=monitor`): skip, flag, remove, drag to reorder (`moveItem` swaps sheet rows so sheet order = queue order), search box, switch/add/remove bases.
 - Request time (`added`, HH:mm) is shown next to the requester.
 - Global pause (`setPaused`, `PAUSED` script property, `S.paused`): every page holds its song and videos are only cued; skips/removals wait. Play makes the primary restart the paused song from 0:00 under a new key (`restartCurrent`), so followers reload it.
-- Queue rows have ⚑ (flag + remove) and × (remove). Now Playing has a flag button for requests. Base playlists can be removed only from the monitor.
+- Player view (not monitor): search box, pause/play, base list click-to-switch only; no skip, flag, remove or base search (hidden by CSS / `MONITOR` checks). It announces new queue entries with a browser Notification if allowed, else an in-page pop-up.
+- Monitor: queue rows have ⚑ (flag + remove) and × (remove); Now Playing has a flag button for requests; bases can be added and removed.
+- Visualiser: no skip, no base list.
 - Accent colour `#25e2cc`.
 
 ## Working preferences
