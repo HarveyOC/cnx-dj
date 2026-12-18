@@ -52,7 +52,7 @@ Always say which of these an edit needs. The owner often wants full files as pla
 - Global pause (`setPaused`, `PAUSED` script property, `S.paused`): every page holds its song and videos are only cued; skips/removals wait. Play makes the primary restart the paused song from 0:00 under a new key (`restartCurrent`), so followers reload it.
 - Player view (not monitor): search box, pause/play, base list click-to-switch only; no skip, flag, remove or base search (hidden by CSS / `MONITOR` checks). It announces new queue entries with a browser Notification if allowed, else an in-page pop-up.
 - Monitor: queue rows have ⚑ (flag + remove) and × (remove); Now Playing has a flag button for requests; bases can be added and removed.
-- Visualiser: no skip, no base list.
+- Visualiser: no skip, no base list. Ring half off the left edge with a simulated beat (no real audio access to the YouTube iframe) and the channel's profile picture turning (`getChannelArt`, CacheService 6 h, 2 units uncached). Big title beside it, progress line from the ring's edge, queue card with count, total time and the next 5.
 - Accent colour `#25e2cc`.
 
 ## Working preferences

@@ -671,6 +671,32 @@ function flagPlaying(id) {
   return true;
 }
 
+/* Visualiser: the profile picture of the channel of a video ('' if none). Cached 6 hours; otherwise 2 quota units. */
+function getChannelArt(videoId) {
+  videoId = String(videoId);
+  if (!/^[\w-]{11}$/.test(videoId)) return '';
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('art:' + videoId);
+  if (hit !== null) return hit;
+  let url = '';
+  try {
+    const v = (YouTube.Videos.list('snippet', { id: videoId }).items || [])[0];
+    if (v) {
+      const channelId = v.snippet.channelId;
+      const known = cache.get('ch:' + channelId);
+      if (known !== null) url = known;
+      else {
+        const ch = (YouTube.Channels.list('snippet', { id: channelId }).items || [])[0];
+        const t = (ch && ch.snippet.thumbnails) || {};
+        url = (t.high || t.medium || t.default || {}).url || '';
+        cache.put('ch:' + channelId, url, 21600);
+      }
+    }
+  } catch (e) { return ''; } // try again next time
+  cache.put('art:' + videoId, url, 21600);
+  return url;
+}
+
 /* Global pause (player pages, monitor, visualiser): every player page holds its song; play restarts it. */
 function setPaused(on) {
   if (on) props.setProperty('PAUSED', '1');

@@ -54,6 +54,10 @@
       startPlayback(); // inside the click so audio is allowed
     },
     setPaused(on) { setPause(on); },
+    art(videoId) { // the channel's profile picture, asked for once per video
+      const cache = window.DJ.artCache || (window.DJ.artCache = {});
+      return cache[videoId] || (cache[videoId] = api.getChannelArt(videoId).catch(() => { delete cache[videoId]; return ''; }));
+    },
     setMuted(muted) {
       if (player && player.mute) { if (muted) player.mute(); else player.unMute(); }
     }

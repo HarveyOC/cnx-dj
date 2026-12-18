@@ -39,6 +39,7 @@ type Bridge = {
   position: () => { t: number; d: number; live: boolean }
   start: () => void
   setPaused: (paused: boolean) => void
+  art: (videoId: string) => Promise<string> // the channel's profile picture, '' if none
   setMuted: (muted: boolean) => void
 }
 
@@ -58,5 +59,3 @@ export function fmt(s: number) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
 }
 
-/** A larger thumbnail for the centre (the stored one is 320 px wide); falls back if YouTube has none. */
-export const bigThumb = (videoId: string) => `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/maxresdefault.jpg`

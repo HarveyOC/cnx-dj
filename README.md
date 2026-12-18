@@ -141,8 +141,9 @@ Add `?view=monitor` to the web app URL (e.g. `https://script.google.com/macros/s
 
 ## Visualiser
 Add `?view=visualiser` to the web app URL (e.g. `https://script.google.com/macros/s/…/exec?view=visualiser`). It's a full-screen display for a TV or projector:
-- **Now playing:** the thumbnail in the middle of a spinning ring, the title, the channel, who requested it and when, and how far in it is.
-- **Queue length:** how many songs are up next, and how long they last.
+- **The ring:** a large circle half off the left edge of the screen. The channel's profile picture turns slowly in the middle (the video thumbnail if the channel has none). Bars round the ring pulse to a simulated beat: browsers don't let the page hear the YouTube player, so the beat is generated. The ring goes still while paused. The profile picture costs 2 YouTube quota units per new song, and it's cached for 6 hours.
+- **Now playing:** the title in big type beside the ring. Below it are the channel and who requested it, with a progress line running from the ring's edge across the screen.
+- **Queue:** a card at the top right with the number of songs up next, their total time and the next 5 songs (with requester and length).
 - **Pop-ups:** each song that joins the queue (from the form or a search box) shows a pop-up with its title and requester.
 - **Pause:** the pause button next to the mute button pauses every page (see Pause above), and the ring stops spinning.
 - **Sound:** it's a player page. Click **Start** once to start it, and it then plays like any other player page. It follows the primary, or becomes the primary if it's the oldest open page. The **speaker button** at the bottom left mutes it.
