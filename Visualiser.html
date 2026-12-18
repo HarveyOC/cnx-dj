@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: #05070b; overflow: hidden; }
+  /* YouTube's API terms need the player visible while it plays: a 16:9 tile at least 200 px tall. */
+  #yt {
+    position: fixed; right: 24px; bottom: 24px; width: 356px; height: 200px; z-index: 5;
+    border-radius: 18px; overflow: hidden; background: #000;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .14);
+    opacity: 0; transform: translateY(24px); transition: opacity .7s ease, transform .7s cubic-bezier(.2, .9, .2, 1);
+  }
+  body.started #yt { opacity: 1; transform: none; }
+  #yt iframe, #player { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body>
+  <div id="root"></div>
+  <div id="yt"><div id="player"></div></div>
+
+<script>
+  const MONITOR = false; // the visualiser is a player page: it plays, and can be the primary
+  // Hooks the player core calls; the app (VisualiserApp) listens for these events.
+  function render() { document.dispatchEvent(new Event('dj:render')); }
+  function msg(text) { document.dispatchEvent(new CustomEvent('dj:msg', { detail: text })); }
+  function ready() { render(); }
+</script>
+<?!= include_('Player') ?>
+<script>
+  // What the app reads from the player core.
+  window.DJ = {
+    snap() {
+      const n = S.now && S.now.mode !== 'idle' ? S.now : null;
+      // Before Start, show what the primary is playing.
+      const playing = started ? current : (n ? Object.assign({}, n, { requested: n.mode === 'request' }) : null);
+      const playingId = playing && (started ? mode : n.mode) === 'request' ? playing.id : null;
+      return {
+        loaded, ready: loaded && playerReady, started, mode: started ? mode : (n ? n.mode : 'idle'), playing,
+        queue: upcoming().filter(i => i.id !== playingId)
+      };
+    },
+    position() {
+      const live = (started ? mode : (S.now && S.now.mode)) === 'live';
+      if (started && playerReady && current && player.getDuration) {
+        return { t: player.getCurrentTime() || 0, d: player.getDuration() || 0, live };
+      }
+      const n = S.now;
+      return n && n.mode !== 'idle' ? { t: nowPos(), d: n.dur || 0, live } : { t: 0, d: 0, live: false };
+    },
+    start() {
+      document.body.classList.add('started');
+      startPlayback(); // inside the click so audio is allowed
+    },
+    setMuted(muted) {
+      if (player && player.mute) { if (muted) player.mute(); else player.unMute(); }
+    }
+  };
+</script>
+<?!= include_('VisualiserApp') ?>
+</body>
+</html>

@@ -505,14 +505,27 @@ function weekendWork() {
 /* ------------------------------------------------------------------ */
 /* Web app                                                             */
 /* ------------------------------------------------------------------ */
-/* The player page; add ?view=monitor to the web app URL for the monitor (controls only, no video). */
+/* The player page. Add ?view=monitor to the web app URL for the monitor (controls only, no video),
+   or ?view=visualiser for the visualiser (a player page with a full-screen now-playing display). */
 function doGet(e) {
+  const view = String((e && e.parameter && e.parameter.view) || '').toLowerCase();
+  if (/^visuali[sz]er$/.test(view)) {
+    return HtmlService.createTemplateFromFile('Visualiser').evaluate()
+      .setTitle('CNX DJ Visualiser')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1')
+      .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+  }
   const t = HtmlService.createTemplateFromFile('Index');
-  t.monitor = !!(e && e.parameter && e.parameter.view === 'monitor');
+  t.monitor = view === 'monitor';
   return t.evaluate()
     .setTitle(t.monitor ? 'CNX DJ Monitor' : 'CNX DJ')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL); // allows embedding in Google Sites
+}
+
+/* Pastes another HTML file into a page template: <?!= include_('Player') ?> */
+function include_(name) {
+  return HtmlService.createHtmlOutputFromFile(name).getContent();
 }
 
 /* Called by the player page */

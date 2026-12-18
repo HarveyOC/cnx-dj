@@ -1,0 +1,63 @@
+@import 'tailwindcss';
+
+/* The visualiser is always dark: dark: classes (and the glass's dark tone) follow <html class="dark">. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-accent: #25e2cc;
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+html,
+body {
+  background: #05070b;
+  color: #fff;
+}
+
+@keyframes vis-spin { to { transform: rotate(360deg); } }
+@keyframes vis-spin-back { to { transform: rotate(-360deg); } }
+@keyframes vis-drift-a {
+  0%, 100% { transform: translate(-8%, -6%) scale(1); }
+  50% { transform: translate(12%, 10%) scale(1.25); }
+}
+@keyframes vis-drift-b {
+  0%, 100% { transform: translate(10%, 8%) scale(1.15); }
+  50% { transform: translate(-14%, -6%) scale(0.9); }
+}
+@keyframes vis-drift-c {
+  0%, 100% { transform: translate(0, 12%) scale(0.95); }
+  50% { transform: translate(-10%, -12%) scale(1.2); }
+}
+@keyframes vis-breathe {
+  0%, 100% { transform: scale(0.92); opacity: 0.55; }
+  50% { transform: scale(1.08); opacity: 0.9; }
+}
+@keyframes vis-in {
+  from { opacity: 0; transform: scale(0.82) rotate(-8deg); filter: blur(14px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes vis-rise {
+  from { opacity: 0; transform: translateY(18px); filter: blur(8px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+@keyframes vis-pop {
+  0% { transform: scale(0.6); opacity: 0; }
+  60% { transform: scale(1.15); opacity: 1; }
+  100% { transform: scale(1); }
+}
+@keyframes vis-fade-out { to { opacity: 0; visibility: hidden; } }
+
+.vis-spin { animation: vis-spin 9s linear infinite; }
+.vis-spin-back { animation: vis-spin-back 26s linear infinite; }
+.vis-drift-a { animation: vis-drift-a 22s ease-in-out infinite; }
+.vis-drift-b { animation: vis-drift-b 28s ease-in-out infinite; }
+.vis-drift-c { animation: vis-drift-c 34s ease-in-out infinite; }
+.vis-breathe { animation: vis-breathe 4s ease-in-out infinite; }
+.vis-in { animation: vis-in 0.9s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
+.vis-rise { animation: vis-rise 0.7s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
+.vis-pop { animation: vis-pop 0.5s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
+.vis-gone { animation: vis-fade-out 0.6s ease forwards; }
+
+@media (prefers-reduced-motion: reduce) {
+  .vis-spin, .vis-spin-back, .vis-drift-a, .vis-drift-b, .vis-drift-c, .vis-breathe { animation: none; }
+}

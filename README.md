@@ -6,7 +6,7 @@ Everything runs on your Google account: a Form for requests, a Sheet for the que
 1. Create a new Google Sheet called **CNX DJ**.
 2. Go to **Extensions → Apps Script**. Name the project **CNX DJ**.
 3. Paste `Code.gs` over the default code.
-4. Click **+ → HTML**, name the file `Index`, and paste in `Index.html`.
+4. Click **+ → HTML** and add four HTML files, each named without `.html`, pasting in the file of the same name: `Index`, `Player`, `Visualiser` and `VisualiserApp`.
 5. Open **Project Settings (⚙)** and tick **Show "appsscript.json"**. Then open that file and paste in `appsscript.json`. This turns on the YouTube Data API and sets the time zone to London.
 
 ## 2. Run setup
@@ -129,6 +129,16 @@ Add `?view=monitor` to the web app URL (e.g. `https://script.google.com/macros/s
 - remove or flag songs in **Up next**, and drag them into a new order;
 - add songs with the search box (same 2-minute cooldown);
 - switch, add and remove base playlists, videos and live streams.
+
+## Visualiser
+Add `?view=visualiser` to the web app URL (e.g. `https://script.google.com/macros/s/…/exec?view=visualiser`). It's a full-screen display for a TV or projector:
+- **Now playing:** the thumbnail in the middle of a spinning ring, the title, the channel, who requested it and when, and how far in it is.
+- **Queue length:** how many songs are up next, and how long they last.
+- **Pop-ups:** each song that joins the queue (from the form, a search box or a playlist link) shows a pop-up with its title and requester. A playlist link shows one pop-up for all of its songs.
+- **Sound:** it's a player page. Click **Start** once to start it, and it then plays like any other player page. It follows the primary, or becomes the primary if it's the oldest open page. The **speaker button** at the bottom left mutes it.
+- **Video:** the YouTube video plays in a small window in the bottom-right corner. YouTube's rules say the player must stay visible while it plays.
+
+The visualiser is built with React and the Liquid Glass UI components (MIT, in `visualiser/src/components/liquid-glass`). The source is in `visualiser/`. `VisualiserApp.html` is the built result, so you only ever paste that file. Changes are made in `visualiser/` and rebuilt with `npm run build`.
 
 ## Limits
 - **YouTube quota:** 10,000 units a day. Only a real YouTube search is expensive (about 101 units), and cache or library hits cost nothing. Expect fewer than about 95 searches a day.

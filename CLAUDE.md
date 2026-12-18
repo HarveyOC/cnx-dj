@@ -6,6 +6,9 @@ Everything runs on Google Apps Script because the network (Fortinet) blocks most
 ## Files
 - `Code.gs` — all server code, bound to the "CNX DJ" Google Sheet.
 - `Index.html` — the player page (YouTube IFrame API), served by `doGet()` as a template; `?view=monitor` serves it as the queue monitor (no video).
+- `Player.html` — the player core shared by `Index.html` and `Visualiser.html` (pasted in with `include_`): state, playback, primary/follower sync, polling. Pages define `MONITOR`, `render()`, `msg()` and `ready()`.
+- `Visualiser.html` — `?view=visualiser`: a template shell that includes `Player` and `VisualiserApp`, and exposes the core to the app as `window.DJ`.
+- `VisualiserApp.html` — BUILT, do not edit: `cd visualiser && npm install && npm run build` writes it from `visualiser/` (React 19 + Tailwind v4 + Liquid Glass UI). Rebuild and commit it after any change in `visualiser/`. Never edit files in `visualiser/src/components/liquid-glass/` (copied verbatim from bilalgursen/liquid-glass, MIT).
 - `appsscript.json` — manifest: time zone Europe/London, YouTube Data API v3 advanced service, web app runs as the owner with anonymous access.
 - `README.md` — setup and user-facing behaviour. Update it when behaviour changes.
 
@@ -51,4 +54,4 @@ Always say which of these an edit needs. The owner often wants full files as pla
 
 ## Working preferences
 - Keep changes minimal; don't add unrequested features. Ask clarifying questions before building.
-- Check syntax with `node --check` on a copy of `Code.gs` (rename to `.js`) and on the script extracted from `Index.html`.
+- Check syntax with `node --check` on a copy of `Code.gs` (rename to `.js`) and on the scripts extracted from `Index.html`, `Player.html` and `Visualiser.html`.

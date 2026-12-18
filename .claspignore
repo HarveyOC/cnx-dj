@@ -1,0 +1,8 @@
+# Only the Apps Script files are pushed; visualiser/ is the source of VisualiserApp.html.
+**/**
+!appsscript.json
+!Code.gs
+!Index.html
+!Player.html
+!Visualiser.html
+!VisualiserApp.html
