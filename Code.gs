@@ -91,8 +91,7 @@ function setup() {
 function setupForm_(ss) {
   const id = props.getProperty('FORM_ID');
   const form = id ? FormApp.openById(id) : FormApp.create('CNX DJ – Request a song');
-  form.setDescription('Request a song for CNX DJ. Type a song title, or paste a YouTube video or playlist link ' +
-    '(up to 15 songs from a playlist). Songs must be 1:40–15:00 long; live streams and Shorts are skipped.');
+  form.setDescription('Request a song for CNX DJ');
   form.setConfirmationMessage('Thanks! Your request will be added to the CNX DJ queue if a match is found.');
 
   const items = form.getItems();

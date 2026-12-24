@@ -33,6 +33,7 @@ Always say which of these an edit needs. The owner often wants full files as pla
 - Links (video or playlist) are added without search, any category. A playlist link becomes a background playlist (Playlists id `form-<playlistId>`, plus `requester`, `added`, `tracks` JSON) of its first 35 playable videos and the active base. It waits for the current playlist track and plays only when the queue is empty. It's removed after its last track (client `removeBase`) or 4 h after the request (`expireFormBases_` in `poll`/`dailyClear`; `getState` hides it). Its tracks are logged to Queue as played/skipped rows (`logBasePlay`) so they appear in Play history. Manual bases and live streams never expire.
 - No duplicate videos in the active queue.
 - Flagged videos (non-empty `flagged` in Cache) never play: blocked from typed requests, links, playlists, player search, base playlist tracks and `enqueue_`. Unflag by clearing the cell.
+- Form description is exactly "Request a song for CNX DJ" — nothing else.
 - Form trigger can fire twice or with empty values: `onRequest` reads answers from the sheet row and claims the row ("Processing…") so it is handled once.
 - Maintenance functions (`setup`, `dailyClear`, `updateLibrary`, `weekendWork`) call `ownerOnly_()`; any public function is callable from the player page via `google.script.run`, so keep helpers private (trailing `_`).
 - Strings written to sheets go through `textAll_`/`toRow_` (leading apostrophe) so titles are never formulas or numbers.
