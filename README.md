@@ -143,15 +143,15 @@ Add `?view=monitor` to the web app URL (e.g. `https://script.google.com/macros/s
 
 ## Visualiser
 Add `?view=visualiser` to the web app URL (e.g. `https://script.google.com/macros/s/…/exec?view=visualiser`). It's a full-screen display for a TV or projector:
-- **The ring:** a large circle half off the left edge of the screen. The channel's profile picture turns slowly in the middle (the video thumbnail if the channel has none). Bars round the ring pulse to a simulated beat: browsers don't let the page hear the YouTube player, so the beat is generated. The ring goes still while paused. The profile picture costs 2 YouTube quota units per new song, and it's cached for 6 hours.
-- **Now playing:** the title in big type beside the ring. Below it are the channel and who requested it, with a progress line running from the ring's edge across the screen.
-- **Queue:** a card at the top right with the number of songs up next, their total time and the next 5 songs (with requester and length).
-- **Pop-ups:** each song that joins the queue (from the form or a search box) shows a pop-up with its title and requester.
-- **Pause:** the pause button next to the mute button pauses every page (see Pause above), and the ring stops spinning.
-- **Sound:** it's a player page. Click **Start** once to start it, and it then plays like any other player page. It follows the primary, or becomes the primary if it's the oldest open page. The **speaker button** at the bottom left mutes it.
+- **Now playing:** who requested the song and when, the title in big condensed type, and the channel with its profile picture. The profile picture costs 2 YouTube quota units per new song, and it's cached for 6 hours.
+- **The horizon:** a row of bars across the bottom of the screen that moves to a simulated beat. Browsers don't let the page hear the YouTube player, so the beat is generated. It's also the progress bar: the bars light up as the song plays, with the time on each side. It goes flat while paused.
+- **Up next:** on the right, the number of songs queued, their total time, and the next 5 songs with who requested them and when.
+- **New requests:** each song that joins the queue (from the form or a search box) shows a band across the top for 7 seconds, with the song, the channel and who requested it.
+- **Pause:** the pause button at the top right pauses every page (see Pause above) and shows **Paused**.
+- **Sound:** it's a player page. Click **Start** once to start it, and it then plays like any other player page. It follows the primary, or becomes the primary if it's the oldest open page. The **speaker button** at the top right mutes it.
 - **Video:** the YouTube video plays in a small window in the bottom-right corner. YouTube's rules say the player must stay visible while it plays.
 
-The visualiser is built with React and the Liquid Glass UI components (MIT, in `visualiser/src/components/liquid-glass`). The source is in `visualiser/`. `VisualiserApp.html` is the built result, so you only ever paste that file. Changes are made in `visualiser/` and rebuilt with `npm run build`.
+The visualiser is built with React and uses the Bricolage Grotesque typeface (SIL Open Font License), which is bundled in. The source is in `visualiser/`. `VisualiserApp.html` is the built result, so you only ever paste that file. Changes are made in `visualiser/` and rebuilt with `npm run build`.
 
 ## Limits
 - **YouTube quota:** 10,000 units a day. Only a real YouTube search is expensive (about 101 units), and cache or library hits cost nothing. Expect fewer than about 95 searches a day.

@@ -8,7 +8,7 @@ Everything runs on Google Apps Script because the network (Fortinet) blocks most
 - `Index.html` — the player page (YouTube IFrame API), served by `doGet()` as a template; `?view=monitor` serves it as the queue monitor (no video).
 - `Player.html` — the player core shared by `Index.html` and `Visualiser.html` (pasted in with `include_`): state, playback, primary/follower sync, polling. Pages define `MONITOR`, `render()`, `msg()` and `ready()`.
 - `Visualiser.html` — `?view=visualiser`: a template shell that includes `Player` and `VisualiserApp`, and exposes the core to the app as `window.DJ`.
-- `VisualiserApp.html` — BUILT, do not edit: `cd visualiser && npm install && npm run build` writes it from `visualiser/` (React 19 + Tailwind v4 + Liquid Glass UI). Rebuild and commit it after any change in `visualiser/`. Never edit files in `visualiser/src/components/liquid-glass/` (copied verbatim from bilalgursen/liquid-glass, MIT).
+- `VisualiserApp.html` — BUILT, do not edit: `cd visualiser && npm install && npm run build` writes it from `visualiser/` (React 19 + Tailwind v4, Bricolage Grotesque bundled from `@fontsource-variable`). Rebuild and commit it after any change in `visualiser/`. `visualiser/src/components/liquid-glass/` is no longer used; never edit it (copied verbatim from bilalgursen/liquid-glass, MIT).
 - `appsscript.json` — manifest: time zone Europe/London, YouTube Data API v3 advanced service, web app runs as the owner with anonymous access.
 - `README.md` — setup and user-facing behaviour. Update it when behaviour changes.
 
@@ -53,7 +53,7 @@ Always say which of these an edit needs. The owner often wants full files as pla
 - Global pause (`setPaused`, `PAUSED` script property, `S.paused`): every page holds its song and videos are only cued; skips/removals wait. Play makes the primary restart the paused song from 0:00 under a new key (`restartCurrent`), so followers reload it.
 - Player view (not monitor): search box, pause/play, base list click-to-switch only; no skip, flag, remove or base search (hidden by CSS / `MONITOR` checks). It announces new queue entries with a browser Notification if allowed, else an in-page pop-up. Its ⧉ Pop-out button opens a picture-in-picture window: a canvas, drawn every 500 ms and text only so the stream isn't tainted, is streamed into a hidden `<video>`. The window shows Now Playing with the requester and time, the queue count and length, and the next 2. A new song fills it for 6 s.
 - Monitor: queue rows have ⚑ (flag + remove) and × (remove); Now Playing has a flag button for requests; bases can be added and removed.
-- Visualiser: no skip, no base list. Ring half off the left edge with a simulated beat (no real audio access to the YouTube iframe) and the channel's profile picture turning (`getChannelArt`, CacheService 6 h, 2 units uncached). Big title beside it, progress line from the ring's edge, queue card with count, total time and the next 5.
+- Visualiser: no skip, no base list. Indigo base (`#16133f`), Bricolage Grotesque condensed for display. Requester line, big title, channel with its profile picture (`getChannelArt`, CacheService 6 h, 2 units uncached). The horizon is a canvas bar row with a simulated beat (no real audio access to the YouTube iframe) and doubles as the progress bar. Up next column on the right with count, total time and the next 5. A new request shows a 7 s band across the top. The video tile is 384×216 at the bottom right.
 - Accent colour `#25e2cc`.
 
 ## Working preferences

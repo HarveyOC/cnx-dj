@@ -4,13 +4,12 @@
 <base target="_top">
 <meta charset="utf-8">
 <style>
-  html, body { margin: 0; height: 100%; background: #05070b; overflow: hidden; }
+  html, body { margin: 0; height: 100%; background: #16133f; overflow: hidden; }
   /* YouTube's API terms need the player visible while it plays: a 16:9 tile at least 200 px tall. */
   #yt {
-    position: fixed; right: 24px; bottom: 24px; width: 356px; height: 200px; z-index: 5;
-    border-radius: 18px; overflow: hidden; background: #000;
-    box-shadow: 0 12px 40px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .14);
-    opacity: 0; transform: translateY(24px); transition: opacity .7s ease, transform .7s cubic-bezier(.2, .9, .2, 1);
+    position: fixed; right: 48px; bottom: 48px; width: 384px; height: 216px; z-index: 5;
+    border-radius: 12px; overflow: hidden; background: #000;
+    opacity: 0; transform: translateY(12px); transition: opacity .3s ease-out, transform .3s cubic-bezier(.2, 0, 0, 1);
   }
   body.started #yt { opacity: 1; transform: none; }
   #yt iframe, #player { width: 100%; height: 100%; display: block; }

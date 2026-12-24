@@ -1,63 +1,55 @@
 @import 'tailwindcss';
 
-/* The visualiser is always dark: dark: classes (and the glass's dark tone) follow <html class="dark">. */
-@custom-variant dark (&:where(.dark, .dark *));
+/* Bricolage Grotesque (variable: weight, width, optical size), bundled so the page needs no font host. */
+@font-face {
+  font-family: 'Bricolage';
+  font-style: normal;
+  font-display: block;
+  font-weight: 200 800;
+  font-stretch: 75% 100%;
+  src: url('../node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-standard-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Bricolage';
+  font-style: normal;
+  font-display: block;
+  font-weight: 200 800;
+  font-stretch: 75% 100%;
+  src: url('../node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-ext-standard-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
 
 @theme {
-  --color-accent: #25e2cc;
-  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --color-night: #16133f; /* base */
+  --color-dusk: #241f5e; /* raised: buttons, the message band */
+  --color-signal: #25e2cc; /* CNX DJ accent */
+  --color-paper: #f3f1ff; /* main text */
+  --color-haze: #a7a2db; /* secondary text */
+  --font-sans: 'Bricolage', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 
 html,
 body {
-  background: #05070b;
-  color: #fff;
+  background: var(--color-night);
+  color: var(--color-paper);
 }
 
-@keyframes vis-spin { to { transform: rotate(360deg); } }
-@keyframes vis-spin-back { to { transform: rotate(-360deg); } }
-@keyframes vis-drift-a {
-  0%, 100% { transform: translate(-8%, -6%) scale(1); }
-  50% { transform: translate(12%, 10%) scale(1.25); }
-}
-@keyframes vis-drift-b {
-  0%, 100% { transform: translate(10%, 8%) scale(1.15); }
-  50% { transform: translate(-14%, -6%) scale(0.9); }
-}
-@keyframes vis-drift-c {
-  0%, 100% { transform: translate(0, 12%) scale(0.95); }
-  50% { transform: translate(-10%, -12%) scale(1.2); }
-}
-@keyframes vis-breathe {
-  0%, 100% { transform: scale(0.92); opacity: 0.55; }
-  50% { transform: scale(1.08); opacity: 0.9; }
-}
-@keyframes vis-in {
-  from { opacity: 0; transform: scale(0.82) rotate(-8deg); filter: blur(14px); }
+/* Song change: the lines arrive one after another. */
+@keyframes vis-arrive {
+  from { opacity: 0; transform: translateY(12px); filter: blur(4px); }
   to { opacity: 1; transform: none; filter: none; }
 }
-@keyframes vis-rise {
-  from { opacity: 0; transform: translateY(18px); filter: blur(8px); }
-  to { opacity: 1; transform: none; filter: none; }
-}
-@keyframes vis-pop {
-  0% { transform: scale(0.6); opacity: 0; }
-  60% { transform: scale(1.15); opacity: 1; }
-  100% { transform: scale(1); }
-}
-@keyframes vis-fade-out { to { opacity: 0; visibility: hidden; } }
+.vis-arrive { animation: vis-arrive 450ms cubic-bezier(0.2, 0, 0, 1) both; }
 
-.vis-spin { animation: vis-spin 9s linear infinite; }
-.vis-spin-back { animation: vis-spin-back 26s linear infinite; }
-.vis-drift-a { animation: vis-drift-a 22s ease-in-out infinite; }
-.vis-drift-b { animation: vis-drift-b 28s ease-in-out infinite; }
-.vis-drift-c { animation: vis-drift-c 34s ease-in-out infinite; }
-.vis-breathe { animation: vis-breathe 4s ease-in-out infinite; }
-.vis-in { animation: vis-in 0.9s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
-.vis-rise { animation: vis-rise 0.7s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
-.vis-pop { animation: vis-pop 0.5s cubic-bezier(0.2, 0.9, 0.2, 1) both; }
-.vis-gone { animation: vis-fade-out 0.6s ease forwards; }
+/* A new request: the band wipes in from the left. */
+@keyframes vis-wipe {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+.vis-wipe { animation: vis-wipe 450ms cubic-bezier(0.2, 0, 0, 1) both; }
 
 @media (prefers-reduced-motion: reduce) {
-  .vis-spin, .vis-spin-back, .vis-drift-a, .vis-drift-b, .vis-drift-c, .vis-breathe { animation: none; }
+  @keyframes vis-fade { from { opacity: 0; } to { opacity: 1; } }
+  .vis-arrive, .vis-wipe { animation: vis-fade 300ms ease-out both; }
 }
