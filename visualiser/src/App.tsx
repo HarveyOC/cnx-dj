@@ -34,7 +34,7 @@ function useArrivals(snap: Snapshot) {
     fresh.forEach((i) => byRequester.set(i.requester, [...(byRequester.get(i.requester) ?? []), i]))
     byRequester.forEach((items, requester) => {
       const first = items[0]
-      const when = first.time ? ` · ${first.time}` : ''
+      const when = first.time ? ` @ ${first.time}` : ''
       toast(items.length > 1 ? `${items.length} songs added` : first.title, {
         description: items.length > 1 ? `From ${requester}${when}` : `Requested by ${requester}${when}`,
         data: { thumb: first.thumb },
@@ -264,7 +264,7 @@ function QueueCard({ queue }: { queue: QueueItem[] }) {
               <span className="block truncate text-sm font-semibold">{i.title}</span>
               <span className="block truncate text-xs opacity-60">
                 {i.requester}
-                {i.time ? ` · ${i.time}` : ''} · {fmt(i.seconds)}
+                {i.time ? ` @ ${i.time}` : ''} · {fmt(i.seconds)}
               </span>
             </span>
           </li>

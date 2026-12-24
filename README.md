@@ -113,7 +113,7 @@ YouTube's API policy says stored details like video titles and channel names mus
 Each night's tab (e.g. **Tue 08 Dec**) has the day's **Requests** and its **Play history**. Play history has one row per song, with **Length**, **Requested by**, **Status** (Played, Skipped, Not played, Removed, Removed (wrong version)) and **Removed at**, the time someone removed the song with × or ⚑. Songs from a playlist sent with the form get a row each.
 
 ## Queue controls
-Each song in **Up next** shows who requested it and when (e.g. `Harvey · 14:32`). On the monitor page each song has two buttons:
+Each song in **Up next** shows who requested it and when (e.g. `Harvey @ 14:32`). On the monitor page each song has two buttons:
 - **×** removes the song from the queue.
 - **⚑** flags the song as the wrong version and removes it from the queue.
 

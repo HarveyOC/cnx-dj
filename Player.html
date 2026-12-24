@@ -33,7 +33,7 @@
   function upcoming() { return S.queue.filter(i => !done.has(i.id)); }
   function activeBase() { return S.bases.find(b => b.id === S.activeId); }
   function newKey(prefix) { return prefix + ':' + Date.now() + ':' + Math.random().toString(36).slice(2, 6); }
-  function who(it) { return it.requester + (it.time ? ' · ' + it.time : ''); }
+  function who(it) { return it.requester + (it.time ? ' @ ' + it.time : ''); }
   // Primary's position now, from its last report.
   function nowPos() { const n = S.now; return n ? n.elapsed + (n.playing ? (Date.now() - got) / 1000 : 0) : 0; }
 
