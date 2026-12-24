@@ -26,7 +26,7 @@ const OLD_Q_SONG = 'Song (artist and title)';
 const SEED_BASES = ['3MOrgUjiigE', 'm2BnK_hf2qg', 'Nt27aBceerl', 'VbTYnJshTas', 'rFZHOHl-L8A', '4xDzrJKXOOY'];
 
 const QUEUE = 'Queue', BASES = 'Playlists', REQUESTS = 'Requests';
-const CACHE = 'Cache', LIBRARY = 'Library', SOURCES = 'Sources';
+const CACHE = 'Cache', LIBRARY = 'Library', SOURCES = 'Sources', HISTORY = 'Play history';
 const HEADERS = {
   Queue: ['id', 'videoId', 'title', 'channel', 'seconds', 'thumb', 'requester', 'added', 'status', 'link', 'removedAt'],
   // Form playlists also have requester, added (ms) and tracks (JSON of the videos kept).
@@ -34,7 +34,9 @@ const HEADERS = {
   // One row per video. "queries" holds every search phrase that led to it; "plays" counts full plays.
   Cache: ['videoId', 'queries', 'title', 'channel', 'categoryId', 'seconds', 'thumb', 'views', 'plays', 'hits', 'lastUsed', 'checked', 'link', 'flagged'],
   Library: ['videoId', 'title', 'channel', 'channelId', 'seconds', 'thumb', 'views', 'source', 'checked', 'link', 'flagged'],
-  Sources: ['url', 'type', 'id', 'name', 'lastPulled', 'videos', 'status']
+  Sources: ['url', 'type', 'id', 'name', 'lastPulled', 'videos', 'status'],
+  // Lifetime play history: every day tab's plays, added by the nightly archive.
+  'Play history': ['Date', 'Added', 'Title', 'Channel', 'Length', 'Requested by', 'Status', 'Removed at']
 };
 const col_ = (sheet, name) => HEADERS[sheet].indexOf(name) + 1;
 const SEP = ' | ';
@@ -72,6 +74,7 @@ function setup() {
   }
 
   [QUEUE, BASES, CACHE, LIBRARY, SOURCES].forEach(n => ensureSheet_(n, HEADERS[n]));
+  historySheet_();
   [QUEUE, CACHE, LIBRARY].forEach(fillLinks_);
   [CACHE, LIBRARY].forEach(flagHighlight_);
   sheet_(SOURCES).getRange('A1').setNote('Paste YouTube channel links (…/@handle or …/channel/…) or playlist links in this column. ' +
@@ -367,10 +370,7 @@ function dailyClear() {
   archiveDay_(); // if archiving fails, nothing is cleared, so no data is lost
   const ss = book_();
   [QUEUE, REQUESTS].forEach(n => {
-    const sh = ss.getSheetByName(n);
-    if (!sh) return;
-    sh.setFrozenRows(1);
-    if (sh.getLastRow() > 1) sh.deleteRows(2, sh.getLastRow() - 1);
+    try { clearRows_(ss.getSheetByName(n)); } catch (err) { console.error(err); }
   });
   const id = props.getProperty('FORM_ID');
   if (id) FormApp.openById(id).deleteAllResponses();
@@ -380,44 +380,188 @@ function dailyClear() {
   });
 }
 
-/* Copies the day's requests and play history into a new tab named like "Tue 08 Dec". */
+/* Deletes every row under the header. Sheets refuses to delete all non-frozen rows, so one blank row is added first. */
+function clearRows_(sh) {
+  if (!sh) return;
+  sh.setFrozenRows(1);
+  const last = sh.getLastRow();
+  if (last < 2) return;
+  if (sh.getMaxRows() <= last) sh.insertRowsAfter(last, 1);
+  sh.deleteRows(2, last - 1);
+}
+
+const ARCHIVE_LABELS = { played: 'Played', playing: 'Played', skipped: 'Skipped', queued: 'Not played',
+  removed: 'Removed', flagged: 'Removed (wrong version)' };
+const PLAY_HEADERS = ['Added', 'Title', 'Channel', 'Length', 'Requested by', 'Status', 'Removed at'];
+const DAY_TAB = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d [A-Z][a-z]{2}( \d{4})?$/; // "Tue 08 Dec", or "Tue 08 Dec 2026"
+const DAY_START_MS = 2 * 3600 * 1000; // a day tab covers 2am to 2am (the archive runs just after 2am)
+
+/* Copies the requests and play history since the last archive into a new tab named like "Tue 08 Dec",
+   and adds the plays to the lifetime Play history tab. */
 function archiveDay_() {
   const ss = book_();
   const tz = Session.getScriptTimeZone();
-  const req = ss.getSheetByName(REQUESTS);
-  const reqRows = req && req.getLastRow() > 1
-    ? req.getRange(1, 1, req.getLastRow(), req.getLastColumn()).getValues() : [];
-  const plays = rows_(QUEUE);
-  if (!reqRows.length && !plays.length) return; // nothing happened that day
+  const runAt = Date.now();
+  const day = new Date(runAt - 12 * 3600 * 1000); // runs ~2am, so this is the previous day
+  // Only rows since the last archive, so a tab never repeats an earlier day's rows (even if a clear failed).
+  // The first time: from 2am on the day being archived.
+  const last = +props.getProperty('ARCHIVED_AT');
+  const dayKey = t => Utilities.formatDate(new Date(t - DAY_START_MS), tz, 'yyyy-MM-dd');
+  const since = t => !(t instanceof Date) || (last ? +t > last : dayKey(+t) >= Utilities.formatDate(day, tz, 'yyyy-MM-dd'));
 
-  const day = new Date(Date.now() - 12 * 3600 * 1000); // runs ~2am, so this is the previous day
+  const req = ss.getSheetByName(REQUESTS);
+  const reqAll = req && req.getLastRow() > 1
+    ? req.getRange(1, 1, req.getLastRow(), req.getLastColumn()).getValues() : [];
+  const reqRows = reqAll.length ? [reqAll[0]].concat(reqAll.slice(1).filter(r => since(r[0]))) : [];
+  const plays = rows_(QUEUE).filter(r => since(r.added)).map(r => [
+    r.added, String(r.title), String(r.channel),
+    Math.floor(r.seconds / 60) + ':' + String(r.seconds % 60).padStart(2, '0'),
+    String(r.requester), ARCHIVE_LABELS[r.status] || String(r.status), r.removedAt || ''
+  ]);
+  if (reqRows.length < 2 && !plays.length) { props.setProperty('ARCHIVED_AT', String(runAt)); return; } // a quiet day
+
   let name = Utilities.formatDate(day, tz, 'EEE dd MMM');
   if (ss.getSheetByName(name)) name += ' ' + Utilities.formatDate(day, tz, 'yyyy');
   const anchor = ss.getSheetByName(SOURCES) || ss.getSheetByName(BASES);
-  const sh = ss.insertSheet(name, anchor ? anchor.getIndex() : ss.getNumSheets());
+  writeDayTab_(ss.insertSheet(name, anchor ? anchor.getIndex() : ss.getNumSheets()), reqRows, [PLAY_HEADERS].concat(plays));
+  appendHistory_(plays.map(r => [day].concat(r)));
+  props.setProperty('ARCHIVED_AT', String(runAt));
+}
 
+/* A day tab: the Requests block, then the Play history block (each with its header row). */
+function writeDayTab_(sh, reqRows, playRows) {
+  const need = reqRows.length + playRows.length + 6;
+  if (sh.getMaxRows() < need) sh.insertRowsAfter(sh.getMaxRows(), need - sh.getMaxRows());
   let row = 1;
   const title = t => { sh.getRange(row, 1).setValue(t).setFontWeight('bold').setFontSize(12); row++; };
   const block = (rows, emptyText) => {
     if (rows.length < 2) { sh.getRange(row, 1).setValue(emptyText); row += 2; return; }
-    sh.getRange(row, 1, rows.length, rows[0].length).setValues(rows.map(r => r.map(text_)));
+    sh.getRange(row, 1, rows.length, rows[0].length).setValues(rows.map(r => r.map(textAll_)));
     sh.getRange(row, 1, 1, rows[0].length).setFontWeight('bold');
     row += rows.length + 1;
   };
-
   title('Requests');
   block(reqRows, 'No requests');
-
-  const labels = { played: 'Played', playing: 'Played', skipped: 'Skipped', queued: 'Not played',
-    removed: 'Removed', flagged: 'Removed (wrong version)' };
   title('Play history');
-  block([['Added', 'Title', 'Channel', 'Length', 'Requested by', 'Status', 'Removed at']].concat(plays.map(r => [
-    r.added, String(r.title), String(r.channel),
-    "'" + Math.floor(r.seconds / 60) + ':' + String(r.seconds % 60).padStart(2, '0'),
-    String(r.requester), labels[r.status] || String(r.status), r.removedAt || ''
-  ])), 'Nothing played');
+  block(playRows, 'Nothing played');
+  sh.autoResizeColumns(1, Math.max(7, reqRows.length ? reqRows[0].length : 0));
+}
 
-  sh.autoResizeColumns(1, 7);
+/* The lifetime Play history tab: every day's plays, one row each, oldest first. */
+function historySheet_() {
+  const ss = book_();
+  let sh = ss.getSheetByName(HISTORY);
+  if (!sh) {
+    const anchor = ss.getSheetByName(SOURCES) || ss.getSheetByName(BASES);
+    sh = ss.insertSheet(HISTORY, anchor ? anchor.getIndex() : ss.getNumSheets());
+  }
+  sh.getRange(1, 1, 1, HEADERS[HISTORY].length).setValues([HEADERS[HISTORY]]).setFontWeight('bold');
+  sh.setFrozenRows(1);
+  return sh;
+}
+
+function appendHistory_(rows) {
+  if (!rows.length) return;
+  const sh = historySheet_();
+  const at = sh.getLastRow() + 1;
+  if (sh.getMaxRows() < at + rows.length - 1) sh.insertRowsAfter(sh.getMaxRows(), at + rows.length - 1 - sh.getMaxRows());
+  sh.getRange(at, 1, rows.length, rows[0].length).setValues(rows.map(r => r.map(textAll_)));
+  sh.getRange(at, 1, rows.length, 1).setNumberFormat('ddd dd mmm yyyy');
+}
+
+/**
+ * One-off repair, run from the editor: day tabs that repeat earlier days' rows keep only their own day
+ * (2am to 2am), and the lifetime Play history tab is rebuilt from all day tabs. Safe to run again.
+ */
+function rebuildHistory() {
+  ownerOnly_();
+  const ss = book_();
+  const tz = Session.getScriptTimeZone();
+  const fmt = (d, f) => Utilities.formatDate(d, tz, f);
+  const tabs = ss.getSheets().filter(sh => DAY_TAB.test(sh.getName())).map(sh => {
+    const name = sh.getName();
+    const values = sh.getDataRange().getValues();
+    return { sh, name, date: tabDate_(name), req: readBlock_(values, 'Requests'), play: readBlock_(values, 'Play history') };
+  });
+  const byDay = {};
+  tabs.forEach(t => { if (t.date) byDay[fmt(t.date, 'yyyy-MM-dd')] = byDay[fmt(t.date, 'yyyy-MM-dd')] || t; });
+
+  // Each distinct row goes to the tab for its own day, or else stays in the first tab it appears in.
+  const assign = kind => {
+    const seen = {};
+    tabs.forEach(t => {
+      t[kind].rows.forEach(o => {
+        const key = t[kind].headers.map(h => o[h] instanceof Date ? +o[h] : String(o[h])).join('\u0001');
+        if (seen[key]) return;
+        seen[key] = true;
+        const when = o[kind === 'req' ? t.req.headers[0] : 'Added'];
+        const home = when instanceof Date ? byDay[fmt(new Date(+when - DAY_START_MS), 'yyyy-MM-dd')] : null;
+        ((home || t)[kind + 'Out'] = (home || t)[kind + 'Out'] || []).push({ o, headers: t[kind].headers });
+      });
+    });
+  };
+  assign('req');
+  assign('play');
+
+  const history = [];
+  tabs.forEach(t => {
+    const sorted = list => (list || []).sort((a, b) => time_(a.o) - time_(b.o));
+    const table = (list, own) => {
+      const headers = own.slice();
+      list.forEach(x => x.headers.forEach(h => { if (headers.indexOf(h) < 0) headers.push(h); }));
+      return list.length ? [headers].concat(list.map(x => headers.map(h => (h in x.o ? x.o[h] : '')))) : [];
+    };
+    const req = sorted(t.reqOut), play = sorted(t.playOut);
+    const reqHeaders = t.req.headers.length ? t.req.headers : (req[0] ? req[0].headers : []);
+    const playTable = play.length ? table(play, PLAY_HEADERS) : [PLAY_HEADERS];
+    t.sh.clear();
+    writeDayTab_(t.sh, table(req, reqHeaders), playTable);
+    playTable.slice(1).forEach(r => history.push([t.date || ''].concat(PLAY_HEADERS.map(h => r[playTable[0].indexOf(h)] ?? ''))));
+  });
+
+  history.sort((a, b) => (+a[1] || 0) - (+b[1] || 0));
+  clearRows_(historySheet_());
+  appendHistory_(history);
+  Logger.log('Tidied ' + tabs.length + ' day tabs; Play history has ' + history.length + ' rows.');
+}
+
+/* The rows of a block ("Requests" or "Play history") in a day tab, as objects keyed by its header row. */
+function readBlock_(values, title) {
+  const at = values.findIndex(r => String(r[0]) === title);
+  if (at < 0 || at + 1 >= values.length || ['No requests', 'Nothing played'].indexOf(String(values[at + 1][0])) >= 0) {
+    return { headers: [], rows: [] };
+  }
+  const width = values[at + 1].findIndex((v, i) => i > 0 && v === '' && values[at + 1].slice(i).every(x => x === ''));
+  const headers = values[at + 1].slice(0, width < 0 ? undefined : width).map(String);
+  const rows = [];
+  for (let i = at + 2; i < values.length && values[i].some(v => v !== ''); i++) {
+    const o = {};
+    headers.forEach((h, j) => { o[h] = values[i][j]; });
+    rows.push(o);
+  }
+  return { headers, rows };
+}
+
+function time_(o) {
+  const d = Object.keys(o).map(k => o[k]).find(v => v instanceof Date);
+  return d ? +d : 0;
+}
+
+/* The date a day tab is for: its year if the name has one, otherwise the latest year (up to now) whose
+   date falls on the named weekday. */
+function tabDate_(name) {
+  const m = name.match(/^(\w{3}) (\d\d) (\w{3})(?: (\d{4}))?$/);
+  if (!m) return null;
+  const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].indexOf(m[3]);
+  const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(m[1]);
+  if (month < 0 || wd < 0) return null;
+  const now = new Date();
+  const years = m[4] ? [+m[4]] : Array.from({ length: 12 }, (_, i) => now.getFullYear() - i);
+  for (const y of years) {
+    const d = new Date(y, month, +m[2], 12);
+    if (d <= now && d.getDay() === wd) return d;
+  }
+  return null;
 }
 
 /* ------------------------------------------------------------------ */

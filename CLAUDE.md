@@ -24,7 +24,8 @@ Always say which of these an edit needs. The owner often wants full files as pla
 - **Playlists**: base playlists/videos/live streams (`kind`: playlist, video, live). Sorted by `lastPlayed` desc; never-played keep sheet order.
 - **Cache**: one row per video; `queries` = normalised search phrases joined by ` | `; `plays`, `hits`, `link`, `flagged`.
 - **Library**: music videos pulled from **Sources** (channel `@handle` / `/channel/` links or playlist links), newest 500 per source.
-- Daily archive tabs named like `Tue 08 Dec`.
+- Daily archive tabs named like `Tue 08 Dec`: only rows since the last archive (`ARCHIVED_AT` script property; first run from 2am of the archived day).
+- **Play history**: lifetime log of every day tab's plays (`Date`, then the day tab's play columns), appended by `archiveDay_`. `rebuildHistory()` (owner-only, run once) trims day tabs to their own day (2am–2am) and rebuilds it.
 
 ## Rules the code must keep
 - Requests: videos 1:40–15:00, embeddable, not live, not Shorts (vertical player via `player` part with `maxWidth`, or `#shorts`; `/shorts/` links rejected). Region GB.
@@ -35,12 +36,12 @@ Always say which of these an edit needs. The owner often wants full files as pla
 - Flagged videos (non-empty `flagged` in Cache) never play: blocked from typed requests, links, playlists, player search, base playlist tracks and `enqueue_`. Unflag by clearing the cell.
 - Form description is exactly "Request a song for CNX DJ" — nothing else.
 - Form trigger can fire twice or with empty values: `onRequest` reads answers from the sheet row and claims the row ("Processing…") so it is handled once.
-- Maintenance functions (`setup`, `dailyClear`, `updateLibrary`, `weekendWork`) call `ownerOnly_()`; any public function is callable from the player page via `google.script.run`, so keep helpers private (trailing `_`).
+- Maintenance functions (`setup`, `dailyClear`, `updateLibrary`, `weekendWork`, `rebuildHistory`) call `ownerOnly_()`; any public function is callable from the player page via `google.script.run`, so keep helpers private (trailing `_`).
 - Strings written to sheets go through `textAll_`/`toRow_` (leading apostrophe) so titles are never formulas or numbers.
 - Keep the `norm_` accent regex as `\u0300-\u036f` escapes, not literal characters.
 
 ## Schedules and quota
-- `dailyClear` 2–3am: archive the day, clear Queue/Requests/form responses, re-check stale cache, refresh base titles, update library.
+- `dailyClear` 2–3am: archive the day, clear Queue/Requests/form responses (`clearRows_` adds a blank row first: Sheets refuses to delete every non-frozen row), re-check stale cache, refresh base titles, update library.
 - `weekendWork` hourly (does nothing Mon–Fri): full cache re-check, base titles, re-pull all sources.
 - YouTube quota 10,000 units/day: search = 100 (+1 for videos.list); list calls = 1 per 50 IDs. Avoid adding searches.
 - YouTube API policy: stored API data must be refreshed or deleted within 30 days (cache re-checks at 25 days; library rows expire at 30).

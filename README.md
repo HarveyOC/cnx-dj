@@ -18,7 +18,7 @@ Everything runs on your Google account: a Form for requests, a Sheet for the que
    - **Default base videos**, added to **Playlists** in the default order. Any video ID that can't be found is skipped and named in the log.
    - **A trigger** that processes each request.
    - **A nightly job** between 2am and 3am that:
-     - archives the previous day's requests and play history into a tab such as **Tue 08 Dec**;
+     - archives the previous day's requests and play history into a tab such as **Tue 08 Dec**, and adds the plays to the lifetime **Play history** tab;
      - clears the day's requests and queue;
      - refreshes the cache;
      - updates the library.
@@ -110,7 +110,11 @@ YouTube's API policy says stored details like video titles and channel names mus
 - **Removing:** use **×** next to it on the monitor page (click twice to confirm), or delete the row in the **Playlists** tab. The player page has no remove button.
 
 ## Daily log
-Each night's tab (e.g. **Tue 08 Dec**) has the day's **Requests** and its **Play history**. Play history has one row per song, with **Length**, **Requested by**, **Status** (Played, Skipped, Not played, Removed, Removed (wrong version)) and **Removed at**, the time someone removed the song with × or ⚑. Songs from a playlist sent with the form get a row each.
+Each night's tab (e.g. **Tue 08 Dec**) has the day's **Requests** and its **Play history**. Play history has one row per song, with **Length**, **Requested by**, **Status** (Played, Skipped, Not played, Removed, Removed (wrong version)) and **Removed at**, the time someone removed the song with × or ⚑. Songs from a playlist sent with the form get a row each. A day's tab only holds that day: rows already archived on an earlier night are left out.
+
+**Play history** (its own tab) is the lifetime log: every day's plays, one row each, with the **Date** of the day tab first. The nightly archive adds to it.
+
+**Repairing old tabs:** if older day tabs repeat earlier days' rows, run `rebuildHistory` once from the Apps Script editor. Each day tab then keeps only its own day (2am to 2am), and the Play history tab is rebuilt from all of them. It's safe to run again.
 
 ## Queue controls
 Each song in **Up next** shows who requested it and when (e.g. `Harvey @ 14:32`). On the monitor page each song has two buttons:
