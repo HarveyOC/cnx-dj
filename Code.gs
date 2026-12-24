@@ -36,7 +36,8 @@ const HEADERS = {
   Library: ['videoId', 'title', 'channel', 'channelId', 'seconds', 'thumb', 'views', 'source', 'checked', 'link', 'flagged'],
   Sources: ['url', 'type', 'id', 'name', 'lastPulled', 'videos', 'status'],
   // Lifetime play history: every day tab's plays, added by the nightly archive.
-  'Play history': ['Date', 'Added', 'Title', 'Channel', 'Length', 'Requested by', 'Status', 'Removed at']
+  // Removed songs (× or ⚑) are left out. Rebuilt from the day tabs by rebuildHistory().
+  'Play history': ['Date', 'Added', 'Requested at', 'Title', 'Channel', 'Length', 'Requested by', 'Status']
 };
 const col_ = (sheet, name) => HEADERS[sheet].indexOf(name) + 1;
 const SEP = ' | ';
@@ -424,7 +425,7 @@ function archiveDay_() {
   if (ss.getSheetByName(name)) name += ' ' + Utilities.formatDate(day, tz, 'yyyy');
   const anchor = ss.getSheetByName(SOURCES) || ss.getSheetByName(BASES);
   writeDayTab_(ss.insertSheet(name, anchor ? anchor.getIndex() : ss.getNumSheets()), reqRows, [PLAY_HEADERS].concat(plays));
-  appendHistory_(plays.map(r => [day].concat(r)));
+  appendHistory_(plays.map(r => historyRow_(day, r)).filter(Boolean));
   props.setProperty('ARCHIVED_AT', String(runAt));
 }
 
@@ -458,6 +459,14 @@ function historySheet_() {
   sh.getRange(1, 1, 1, HEADERS[HISTORY].length).setValues([HEADERS[HISTORY]]).setFontWeight('bold');
   sh.setFrozenRows(1);
   return sh;
+}
+
+/* A Play history row from a day tab's play row (PLAY_HEADERS order), or null for a removed song. */
+function historyRow_(date, r) {
+  const [added, title, channel, length, requester, status] = r;
+  if (/^Removed/.test(String(status))) return null;
+  const at = added instanceof Date ? Utilities.formatDate(added, Session.getScriptTimeZone(), 'HH:mm') : '';
+  return [date, added, at, title, channel, length, requester, status];
 }
 
 function appendHistory_(rows) {
@@ -516,7 +525,10 @@ function rebuildHistory() {
     const playTable = play.length ? table(play, PLAY_HEADERS) : [PLAY_HEADERS];
     t.sh.clear();
     writeDayTab_(t.sh, table(req, reqHeaders), playTable);
-    playTable.slice(1).forEach(r => history.push([t.date || ''].concat(PLAY_HEADERS.map(h => r[playTable[0].indexOf(h)] ?? ''))));
+    playTable.slice(1).forEach(r => {
+      const row = historyRow_(t.date || '', PLAY_HEADERS.map(h => r[playTable[0].indexOf(h)] ?? ''));
+      if (row) history.push(row);
+    });
   });
 
   history.sort((a, b) => (+a[1] || 0) - (+b[1] || 0));

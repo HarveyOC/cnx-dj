@@ -25,7 +25,7 @@ Always say which of these an edit needs. The owner often wants full files as pla
 - **Cache**: one row per video; `queries` = normalised search phrases joined by ` | `; `plays`, `hits`, `link`, `flagged`.
 - **Library**: music videos pulled from **Sources** (channel `@handle` / `/channel/` links or playlist links), newest 500 per source.
 - Daily archive tabs named like `Tue 08 Dec`: only rows since the last archive (`ARCHIVED_AT` script property; first run from 2am of the archived day).
-- **Play history**: lifetime log of every day tab's plays (`Date`, then the day tab's play columns), appended by `archiveDay_`. `rebuildHistory()` (owner-only, run once) trims day tabs to their own day (2am–2am) and rebuilds it.
+- **Play history**: lifetime log of every day tab's plays (`historyRow_`: Date, Added, Requested at HH:mm, title, channel, length, requester, status; removed/flagged rows left out), appended by `archiveDay_`. `rebuildHistory()` (owner-only, run once) trims day tabs to their own day (2am–2am) and rebuilds it.
 
 ## Rules the code must keep
 - Requests: videos 1:40–15:00, embeddable, not live, not Shorts (vertical player via `player` part with `maxWidth`, or `#shorts`; `/shorts/` links rejected). Region GB.

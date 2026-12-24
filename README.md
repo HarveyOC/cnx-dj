@@ -112,7 +112,7 @@ YouTube's API policy says stored details like video titles and channel names mus
 ## Daily log
 Each night's tab (e.g. **Tue 08 Dec**) has the day's **Requests** and its **Play history**. Play history has one row per song, with **Length**, **Requested by**, **Status** (Played, Skipped, Not played, Removed, Removed (wrong version)) and **Removed at**, the time someone removed the song with × or ⚑. Songs from a playlist sent with the form get a row each. A day's tab only holds that day: rows already archived on an earlier night are left out.
 
-**Play history** (its own tab) is the lifetime log: every day's plays, one row each, with the **Date** of the day tab first. The nightly archive adds to it.
+**Play history** (its own tab) is the lifetime log: every day's plays, one row each, with the **Date** of the day tab, **Added**, **Requested at** (the request time, e.g. 14:32), title, channel, length, requester and status. Songs removed with × or ⚑ are left out (the day tabs still list them). The nightly archive adds to it.
 
 **Repairing old tabs:** if older day tabs repeat earlier days' rows, run `rebuildHistory` once from the Apps Script editor. Each day tab then keeps only its own day (2am to 2am), and the Play history tab is rebuilt from all of them. It's safe to run again.
 
