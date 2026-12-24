@@ -299,7 +299,7 @@
 
   /* ---------- pop-out (player view): picture-in-picture of a canvas ---------- */
   // Browsers only allow picture-in-picture of a video inside Apps Script's frame, so the pop-out is drawn on a
-  // canvas and streamed into a hidden video. It's redrawn twice a second while open.
+  // canvas and streamed into a hidden video. It's redrawn about 30 times a second while open, so it can animate.
   const PIP_W = 960, PIP_H = 540, NOTICE_MS = 6000;
   const pipCanvas = document.createElement('canvas');
   pipCanvas.width = PIP_W; pipCanvas.height = PIP_H;
@@ -326,76 +326,159 @@
     });
   }
 
+  const IN_MS = 500, OUT_MS = 380; // the new-song takeover wipes in, holds, then wipes off to the right
+  const ease = t => 1 - Math.pow(1 - t, 3); // ease-out
+  const back = t => 1 + 2.7 * Math.pow(t - 1, 3) + 1.7 * Math.pow(t - 1, 2); // overshoots, then settles
+  const part = (t, from, ms) => Math.max(0, Math.min(1, (t - from) / ms)); // 0…1 progress of a step
+  let songKey = null, songAt = 0, nextKey = null, nextAt = 0, count = null, countAt = 0;
+  const pipFont = (w, px) => w + ' ' + px + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  const ACCENT = '#25e2cc';
+
   function drawPip() {
     const ctx = pipCanvas.getContext('2d');
-    const font = (w, px) => w + ' ' + px + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-    const accent = '#25e2cc';
-    if (!notice && pipNotices.length) { notice = pipNotices.shift(); noticeAt = Date.now(); }
-    if (notice && Date.now() - noticeAt > NOTICE_MS) { notice = pipNotices.shift() || null; noticeAt = Date.now(); }
-
-    if (notice) { // new song: covers the whole pop-out
-      ctx.fillStyle = accent; ctx.fillRect(0, 0, PIP_W, PIP_H);
-      ctx.fillStyle = '#06201d';
-      ctx.font = font(800, 30); ctx.fillText('ADDED TO THE QUEUE', 56, 96);
-      ctx.font = font(900, 76);
-      const lines = wrap(ctx, notice.title, PIP_W - 112, 3);
-      lines.forEach((l, i) => ctx.fillText(l, 56, 196 + i * 84));
-      let y = 196 + lines.length * 84 + 10;
-      if (notice.sub) { ctx.font = font(600, 34); ctx.fillText(wrap(ctx, notice.sub, PIP_W - 112, 1)[0], 56, y); y += 52; }
-      ctx.font = font(800, 38); ctx.fillText(wrap(ctx, notice.by, PIP_W - 112, 1)[0], 56, y);
-      const left = 1 - (Date.now() - noticeAt) / NOTICE_MS; // time left, as a bar along the bottom
-      ctx.fillStyle = 'rgba(6,32,29,.35)'; ctx.fillRect(0, PIP_H - 12, PIP_W * Math.max(0, left), 12);
-      return;
+    const now = Date.now();
+    if (!notice && pipNotices.length) { notice = pipNotices.shift(); noticeAt = now; }
+    if (notice && now - noticeAt > NOTICE_MS + OUT_MS) {
+      notice = pipNotices.shift() || null; noticeAt = now;
     }
+    drawMain(ctx, now);
+    if (notice) drawNotice(ctx, now - noticeAt);
+  }
 
+  /* What's playing, the queue's size and the next two; each part slides in when it changes. */
+  function drawMain(ctx, now) {
+    const font = pipFont;
     const g = ctx.createLinearGradient(0, 0, PIP_W, PIP_H);
     g.addColorStop(0, '#0b1f1d'); g.addColorStop(0.55, '#111319'); g.addColorStop(1, '#0c0d11');
     ctx.fillStyle = g; ctx.fillRect(0, 0, PIP_W, PIP_H);
+    ctx.globalAlpha = 1; ctx.textAlign = 'left';
 
-    // Top: brand, and the queue's size and length.
     const q = upcoming().filter(i => !(mode === 'request' && current && i.id === current.id));
     const total = q.reduce((sum, it) => sum + (it.seconds || 0), 0);
-    ctx.font = font(900, 34); ctx.fillStyle = '#fff'; ctx.fillText('CNX', 48, 72);
-    const cnx = ctx.measureText('CNX ').width;
-    ctx.fillStyle = accent; ctx.fillText('DJ', 48 + cnx, 72);
-    ctx.textAlign = 'right';
-    ctx.font = font(800, 34); ctx.fillStyle = '#fff';
-    ctx.fillText(q.length + (q.length === 1 ? ' song' : ' songs') + ' · ' + fmt(total), PIP_W - 48, 72);
-    ctx.textAlign = 'left';
+    const key = current ? current.key : 'none';
+    if (key !== songKey) { songKey = key; songAt = now; }
+    const next = q.slice(0, 2).map(i => i.id).join(',');
+    if (next !== nextKey) { nextKey = next; nextAt = now; }
+    if (q.length !== count) { count = q.length; countAt = now; }
 
-    // Middle: what's playing, who asked and when.
-    ctx.font = font(800, 22); ctx.fillStyle = accent;
-    ctx.fillText(S.paused ? 'PAUSED' : current ? 'NOW PLAYING' : 'NOTHING PLAYING', 48, 140);
+    // Top: brand, and the queue's size and length (the count pops when it changes).
+    ctx.font = font(900, 34); ctx.fillStyle = '#fff'; ctx.fillText('CNX', 48, 72);
+    ctx.fillStyle = ACCENT; ctx.fillText('DJ', 48 + ctx.measureText('CNX ').width, 72);
+    const pop = 1 + 0.35 * (1 - ease(part(now - countAt, 0, 450)));
+    ctx.save();
+    ctx.translate(PIP_W - 48, 60); ctx.scale(pop, pop); ctx.textAlign = 'right';
+    ctx.font = font(800, 34); ctx.fillStyle = pop > 1.01 ? ACCENT : '#fff';
+    ctx.fillText(q.length + (q.length === 1 ? ' song' : ' songs') + ' · ' + fmt(total), 0, 12);
+    ctx.restore();
+
+    // Middle: what's playing, who asked and when. A new song rises in, line by line.
+    const t = now - songAt;
+    const playing = current && !S.paused;
+    const label = S.paused ? 'PAUSED' : current ? 'NOW PLAYING' : 'NOTHING PLAYING';
+    let a = ease(part(t, 0, 400));
+    ctx.globalAlpha = a; ctx.font = font(800, 22); ctx.fillStyle = ACCENT;
+    const lx = 48 + (playing ? 34 : 0);
+    ctx.fillText(label, lx, 140 + (1 - a) * 16);
+    if (playing) { // a little equaliser beside the label
+      for (let i = 0; i < 3; i++) {
+        const h = 6 + 16 * (0.5 + 0.5 * Math.sin(now / (130 + i * 37) + i * 2));
+        ctx.fillRect(48 + i * 8, 140 - h, 5, h);
+      }
+    }
     ctx.font = font(900, 58); ctx.fillStyle = '#fff';
     const lines = current ? wrap(ctx, current.title, PIP_W - 96, 2) : [];
-    lines.forEach((l, i) => ctx.fillText(l, 48, 206 + i * 64));
-    let y = 206 + Math.max(1, lines.length) * 64 - 8;
+    lines.forEach((l, i) => {
+      a = ease(part(t, 80 + i * 90, 450));
+      ctx.globalAlpha = a; ctx.fillText(l, 48, 206 + i * 64 + (1 - a) * 28);
+    });
+    const y = 206 + Math.max(1, lines.length) * 64 - 8;
     if (current && current.by) {
-      ctx.font = font(700, 30); ctx.fillStyle = current.requested ? accent : '#9298a8';
-      ctx.fillText(wrap(ctx, current.by, PIP_W - 96, 1)[0], 48, y + 22);
+      a = ease(part(t, 260, 450));
+      ctx.globalAlpha = a; ctx.font = font(700, 30); ctx.fillStyle = current.requested ? ACCENT : '#9298a8';
+      ctx.fillText(wrap(ctx, current.by, PIP_W - 96, 1)[0], 48, y + 22 + (1 - a) * 20);
     }
+    ctx.globalAlpha = 1;
 
-    // Bottom: the next two.
+    // Bottom: the next two, sliding in from the right when they change.
     ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(48, 352, PIP_W - 96, 2);
     ctx.font = font(800, 20); ctx.fillStyle = '#9298a8'; ctx.fillText('UP NEXT', 48, 392);
     if (!q.length) { ctx.font = font(600, 28); ctx.fillText('Queue empty', 48, 440); }
     q.slice(0, 2).forEach((it, i) => {
       const top = 436 + i * 58;
+      a = ease(part(now - nextAt, i * 90, 420));
+      ctx.save(); ctx.globalAlpha = a; ctx.translate((1 - a) * 60, 0);
       ctx.font = font(800, 28); ctx.fillStyle = '#9298a8'; ctx.fillText(String(i + 1), 48, top);
-      ctx.font = font(700, 30); ctx.fillStyle = '#fff';
       const meta = who(it) + ' · ' + fmt(it.seconds);
-      ctx.save(); ctx.font = font(600, 24); const mw = ctx.measureText(meta).width; ctx.restore();
+      ctx.font = font(600, 24); const mw = ctx.measureText(meta).width;
+      ctx.font = font(700, 30); ctx.fillStyle = '#fff';
       ctx.fillText(wrap(ctx, it.title, PIP_W - 96 - 40 - mw - 24, 1)[0], 88, top);
       ctx.textAlign = 'right'; ctx.font = font(600, 24); ctx.fillStyle = '#9298a8';
-      ctx.fillText(meta, PIP_W - 48, top); ctx.textAlign = 'left';
+      ctx.fillText(meta, PIP_W - 48, top);
+      ctx.restore();
     });
+  }
+
+  /* A new song: two slanted teal bands wipe across, a pulse rings out, the title bounces in,
+     a bar counts down the 6 s, then it all wipes off to the right. t = ms since it arrived. */
+  function drawNotice(ctx, t) {
+    const font = pipFont, SLANT = 140;
+    const band = (from, colour) => { // a band whose slanted leading edge sweeps left to right
+      const x = -SLANT + (PIP_W + SLANT * 2) * ease(part(t, from, IN_MS));
+      ctx.fillStyle = colour; ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(x + SLANT, 0); ctx.lineTo(x, PIP_H); ctx.lineTo(0, PIP_H); ctx.closePath(); ctx.fill();
+    };
+    ctx.save();
+    const out = ease(part(t, NOTICE_MS, OUT_MS)); // the way off, to the right
+    if (out > 0) {
+      const x = (PIP_W + SLANT) * out;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(PIP_W + SLANT, 0); ctx.lineTo(PIP_W + SLANT, PIP_H); ctx.lineTo(x - SLANT, PIP_H);
+      ctx.closePath(); ctx.clip();
+    }
+    band(0, '#0f6f66');
+    band(90, ACCENT);
+
+    // A pulse rings out from behind the title as it lands.
+    const p = part(t, 380, 900);
+    if (p > 0 && p < 1) {
+      ctx.strokeStyle = 'rgba(6,32,29,' + (0.35 * (1 - p)) + ')'; ctx.lineWidth = 14 * (1 - p) + 2;
+      ctx.beginPath(); ctx.arc(160, 230, 40 + 820 * ease(p), 0, Math.PI * 2); ctx.stroke();
+    }
+
+    ctx.fillStyle = '#06201d'; ctx.textAlign = 'left';
+    let a = ease(part(t, 260, 350));
+    ctx.globalAlpha = a; ctx.font = font(800, 30);
+    ctx.fillText('ADDED TO THE QUEUE', 56 - (1 - a) * 40, 96);
+    ctx.font = font(900, 76);
+    const lines = wrap(ctx, notice.title, PIP_W - 112, 3);
+    lines.forEach((l, i) => { // each line bounces up into place
+      const s = part(t, 340 + i * 90, 550);
+      if (!s) return;
+      const k = back(s);
+      ctx.save(); ctx.globalAlpha = Math.min(1, s * 2.5);
+      ctx.translate(56, 196 + i * 84 + (1 - k) * 60); ctx.scale(0.7 + 0.3 * k, 0.7 + 0.3 * k);
+      ctx.fillText(l, 0, 0); ctx.restore();
+    });
+    let y = 196 + lines.length * 84 + 10;
+    const after = 340 + lines.length * 90 + 120;
+    if (notice.sub) {
+      a = ease(part(t, after, 350)); ctx.globalAlpha = a;
+      ctx.font = font(600, 34); ctx.fillText(wrap(ctx, notice.sub, PIP_W - 112, 1)[0], 56, y + (1 - a) * 20); y += 52;
+    }
+    a = ease(part(t, after + 100, 350)); ctx.globalAlpha = a;
+    ctx.font = font(800, 38); ctx.fillText(wrap(ctx, notice.by, PIP_W - 112, 1)[0], 56, y + (1 - a) * 20);
+
+    // Time left, as a bar along the bottom.
+    ctx.globalAlpha = 1;
+    const left = 1 - part(t, IN_MS, NOTICE_MS - IN_MS);
+    ctx.fillStyle = 'rgba(6,32,29,.35)'; ctx.fillRect(0, PIP_H - 12, PIP_W * left, 12);
+    ctx.restore();
   }
 
   if (!MONITOR) {
     drawPip();
     try { pipVideo.srcObject = pipCanvas.captureStream(); pipVideo.play().catch(() => {}); } catch (e) {}
     pipVideo.addEventListener('enterpictureinpicture', () => {
-      clearInterval(pipTimer); pipTimer = setInterval(drawPip, 500); $('pipBtn').textContent = '⧉ Close pop-out';
+      clearInterval(pipTimer); pipTimer = setInterval(drawPip, 33); $('pipBtn').textContent = '⧉ Close pop-out';
     });
     pipVideo.addEventListener('leavepictureinpicture', () => {
       clearInterval(pipTimer); pipTimer = null; $('pipBtn').textContent = '⧉ Pop-out';
